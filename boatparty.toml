@@ -1,0 +1,36 @@
+# boatparty project configuration. Check this file in.
+# The project name names this project's sandbox pool and its limits in
+# the per-user account.toml, so keep it stable.
+# `boatparty config show --resolved --origin` prints the effective
+# configuration and where each value comes from.
+version = 1
+
+[project]
+name = "clodex"
+presets = ["rust"]
+
+[run.env]
+PATH = "/usr/local/zig:$PATH"
+
+# Rust is never built on the developer's Mac. macOS binaries are
+# cross-compiled here with cargo-zigbuild and fetched back.
+[[ensure]]
+name = "macos-cross"
+after = "rust-toolchain"
+requires = ["Cargo.toml"]
+key_files = ["boatparty.toml"]
+timeout_seconds = 1200
+run = '''
+set -e
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild
+if ! [ -x /usr/local/zig/zig ]; then
+  tmp=$(mktemp -d)
+  curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C "$tmp"
+  sudo rm -rf /usr/local/zig && sudo mv "$tmp/zig-linux-x86_64-0.13.0" /usr/local/zig
+fi
+'''
+
+[commands]
+check = "cargo fmt --check && cargo clippy -- -D warnings && cargo clippy --all-targets -- -D warnings && cargo test"
+mac-spike = "cargo zigbuild --release --target aarch64-apple-darwin -p clodex-auth-spike"
