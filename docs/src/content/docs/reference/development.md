@@ -7,7 +7,7 @@ category: Reference
 
 The repository holds the Rust runtime (`src/`), the SolidJS Liveboard (`liveboard/`, ported from Zodex and embedded into the binary by `build.rs`), the Swift menu bar app (`apps/menubar/`) and this site (`docs/`).
 
-Rust is never built on the maintainer's Mac. Builds and checks run on a [boatparty](https://boat.dev) Linux sandbox or in GitHub Actions:
+The maintainer builds and checks on a [boatparty](https://boat.dev) Linux sandbox and in GitHub Actions, with the commands below. Without boatparty, run the same steps directly: `cd liveboard && bun install && bun run check`, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` from the repository root.
 
 ```bash
 boatparty run check       # Liveboard checks, cargo fmt --check, clippy -D warnings, cargo test

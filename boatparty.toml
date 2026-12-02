@@ -23,7 +23,7 @@ timeout_seconds = 1200
 run = '''
 set -e
 rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu
-command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild
+command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild --version 0.24.1
 if ! [ -x /usr/local/zig/zig ]; then
   tmp=$(mktemp -d)
   curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C "$tmp"

@@ -27,6 +27,9 @@ pub fn now() -> u64 {
         .as_secs()
 }
 
+/// Signs with a throwaway RSA key generated for these tests only. Its public
+/// half is `fixtures/test-jwks.json`; production never loads either file and
+/// fetches Cloudflare Access keys from the team's `/cdn-cgi/access/certs`.
 pub fn sign(claims: Value) -> String {
     let pem = include_bytes!("../fixtures/test-signing-key.pem");
     let mut header = Header::new(Algorithm::RS256);

@@ -3,6 +3,7 @@ name = "clodex"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license = "Apache-2.0"
 description = "Give claude.ai Claude Code style tools (Bash, Read, Edit, Write) on your own computer"
 repository = "https://github.com/amxv/clodex"
 
