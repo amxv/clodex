@@ -1,3 +1,60 @@
-[workspace]
-resolver = "3"
-members = ["spike/auth"]
+[package]
+name = "clodex"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Give claude.ai Claude Code style tools (Bash, Read, Edit, Write) on your own computer"
+repository = "https://github.com/amxv/clodex"
+
+[[bin]]
+name = "clodex"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+axum = "0.8"
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive", "env"] }
+fs2 = "0.4"
+http = "1"
+jsonwebtoken = "9.3"
+rand = "0.9"
+regex = "1.11"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rpassword = "7.4"
+rmcp = { version = "3.12", features = [
+    "server",
+    "macros",
+    "transport-streamable-http-server",
+    "schemars",
+] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+schemars = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+similar = "2.7"
+tokio = { version = "1.44", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = "0.7"
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3.14"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+strip = true
+lto = "thin"

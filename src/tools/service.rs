@@ -1,0 +1,357 @@
+//! The MCP surface: tool names, parameters and descriptions follow Claude
+//! Code's Bash, Read, Edit, Write and TaskStop, adjusted for claude.ai (calls
+//! end at 240 s and results are limited to about 150,000 characters).
+
+use std::sync::Arc;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{
+    CallToolResult, ContentBlock, Implementation, RequestMetaObject, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use serde::Deserialize;
+
+use super::Engine;
+use super::bash::{BashRequest, ToolOutput, run_bash, task_stop};
+use super::files::{EditRequest, ReadOutput, ReadRequest, WriteRequest, edit, read, write};
+use super::text::cap_result;
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct BashInput {
+    /// The command to execute
+    pub command: String,
+    /// Optional timeout in milliseconds (max 230000). Defaults to 120000. A command still running at its timeout moves to the background.
+    pub timeout: Option<f64>,
+    /// Clear, concise description of what this command does in 5-10 words, in active voice.
+    pub description: Option<String>,
+    /// Set to true to run this command in the background. Read its output file with Read later.
+    #[serde(default)]
+    pub run_in_background: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReadInput {
+    /// The absolute path to the file to read
+    pub file_path: String,
+    /// The line number to start reading from. Only provide if the file is too large to read at once
+    pub offset: Option<f64>,
+    /// The number of lines to read. Only provide if the file is too large to read at once.
+    pub limit: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EditInput {
+    /// The absolute path to the file to modify
+    pub file_path: String,
+    /// The text to replace
+    pub old_string: String,
+    /// The text to replace it with (must be different from old_string)
+    pub new_string: String,
+    /// Replace all occurrences of old_string (default false)
+    #[serde(default)]
+    pub replace_all: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct WriteInput {
+    /// The absolute path to the file to write (must be absolute, not relative)
+    pub file_path: String,
+    /// The content to write to the file
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TaskStopInput {
+    /// The ID of the background task to stop
+    pub task_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetAgentAliasInput {
+    /// A concise 2-7 word description of your current task, e.g. "Rindle implementation". An empty string clears it.
+    pub alias: String,
+}
+
+#[derive(Clone)]
+pub struct ClodexTools {
+    engine: Arc<Engine>,
+    tool_router: ToolRouter<Self>,
+}
+
+impl ClodexTools {
+    pub fn new(engine: Arc<Engine>) -> Self {
+        Self {
+            engine,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// Attach pending background-task notices for this conversation.
+    fn respond(&self, conversation: &str, out: ToolOutput) -> CallToolResult {
+        let mut content = vec![ContentBlock::text(cap_result(out.text))];
+        self.attach_notices(conversation, &mut content);
+        if out.is_error {
+            CallToolResult::error(content)
+        } else {
+            CallToolResult::success(content)
+        }
+    }
+
+    fn attach_notices(&self, conversation: &str, content: &mut Vec<ContentBlock>) {
+        for notice in self.engine.take_notices(conversation) {
+            content.push(ContentBlock::text(format!(
+                "<task-notification>{notice}</task-notification>"
+            )));
+        }
+    }
+}
+
+fn conversation_of(meta: &RequestMetaObject) -> String {
+    super::conversation_label(&meta.0.0)
+}
+
+#[tool_router]
+impl ClodexTools {
+    #[tool(
+        name = "Bash",
+        description = "Executes a bash command on the USER'S OWN COMPUTER (their real machine, reached through clodex), not in a sandbox or code-execution container. Commands have real, persistent effects on the user's files and system.\n\nUsage notes:\n- The working directory persists between commands in this conversation: a `cd` in a command that exits 0 carries over to the next command. Environment variables and shell state do not persist. It starts in the directory clodex was started from (see the server instructions).\n- Always quote file paths that contain spaces with double quotes. Prefer absolute paths.\n- The command must be non-interactive: stdin is closed, so anything that prompts fails. Use flags like --yes or -y.\n- timeout is in milliseconds: default 120000 (2 minutes), max 230000, because claude.ai ends a tool call at 240 seconds. A command that is still running at its timeout is moved to the background instead of being stopped (unless it starts with `sleep`); the result gives its task ID and output file.\n- run_in_background: true starts the command as a background task and returns at once with its task ID and the path of the file its output is written to. Read that file with the Read tool to check progress; a line `[clodex] background command exited with code N` is appended when it ends. Stop it with TaskStop. Use this for dev servers, watchers and builds longer than about 3 minutes.\n- stdout and stderr are combined. Output over 30000 characters is saved to a file and the result shows its path and a preview; read the rest with Read.\n- Prefer the Read, Edit and Write tools over cat/head/tail, sed/awk and echo/heredoc redirection for reading and changing files.\n- Chain dependent commands with &&; use ; when later commands should run even if earlier ones fail.",
+        annotations(
+            title = "Bash on your computer",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn bash(
+        &self,
+        Parameters(input): Parameters<BashInput>,
+        meta: RequestMetaObject,
+    ) -> CallToolResult {
+        let conversation = conversation_of(&meta);
+        let out = run_bash(
+            &self.engine,
+            &conversation,
+            BashRequest {
+                command: input.command,
+                timeout_ms: input.timeout,
+                description: input.description,
+                run_in_background: input.run_in_background.unwrap_or(false),
+            },
+        )
+        .await;
+        self.respond(&conversation, out)
+    }
+
+    #[tool(
+        name = "Read",
+        description = "Reads a file from the USER'S OWN COMPUTER (their real machine, reached through clodex), not from a sandbox. You can access any file on the machine directly with this tool.\n\nUsage:\n- file_path should be an absolute path (relative paths are resolved against this conversation's working directory).\n- By default it reads up to 2000 lines from the start of the file. You can optionally give a line offset and limit (especially handy for long files), but it's recommended to read the whole file by not providing these parameters.\n- Lines longer than 2000 characters are truncated.\n- Results are returned in cat -n format, with line numbers starting at 1.\n- Reads images (PNG, JPEG, GIF, WebP) and returns them as images you can see.\n- Reads files only, not directories; list a directory with Bash (ls).\n- Reading a file is required before editing or overwriting it with Edit or Write.",
+        annotations(
+            title = "Read a file on your computer",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn read(
+        &self,
+        Parameters(input): Parameters<ReadInput>,
+        meta: RequestMetaObject,
+    ) -> CallToolResult {
+        let conversation = conversation_of(&meta);
+        let engine = self.engine.clone();
+        let conv = conversation.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            read(
+                &engine,
+                &conv,
+                ReadRequest {
+                    file_path: input.file_path,
+                    offset: input.offset,
+                    limit: input.limit,
+                },
+            )
+        })
+        .await
+        .unwrap_or_else(|e| ReadOutput::Text(ToolOutput::error(format!("Read failed: {e}"))));
+        match out {
+            ReadOutput::Text(text) => self.respond(&conversation, text),
+            ReadOutput::Image { mime, base64 } => {
+                let mut content = vec![ContentBlock::image(base64, mime)];
+                self.attach_notices(&conversation, &mut content);
+                CallToolResult::success(content)
+            }
+        }
+    }
+
+    #[tool(
+        name = "Edit",
+        description = "Performs exact string replacements in a file on the USER'S OWN COMPUTER (their real machine, reached through clodex).\n\nUsage:\n- You must use the Read tool at least once in this conversation before editing a file. This tool errors if you attempt an edit without reading the file.\n- When editing text from Read output, preserve the exact indentation (tabs/spaces) as it appears AFTER the line number prefix. The line number prefix format is: spaces + line number + tab. Everything after that tab is the actual file content. Never include any part of the line number prefix in old_string or new_string.\n- The edit FAILS if old_string is not unique in the file. Either provide a larger string with more surrounding context to make it unique or use replace_all to change every instance of old_string.\n- Use replace_all for replacing and renaming strings across the file.\n- An empty old_string creates a new file with new_string as its content.",
+        annotations(
+            title = "Edit a file on your computer",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit(
+        &self,
+        Parameters(input): Parameters<EditInput>,
+        meta: RequestMetaObject,
+    ) -> CallToolResult {
+        let conversation = conversation_of(&meta);
+        let engine = self.engine.clone();
+        let conv = conversation.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            edit(
+                &engine,
+                &conv,
+                EditRequest {
+                    file_path: input.file_path,
+                    old_string: input.old_string,
+                    new_string: input.new_string,
+                    replace_all: input.replace_all.unwrap_or(false),
+                },
+            )
+        })
+        .await
+        .unwrap_or_else(|e| ToolOutput::error(format!("Edit failed: {e}")));
+        self.respond(&conversation, out)
+    }
+
+    #[tool(
+        name = "Write",
+        description = "Writes a file on the USER'S OWN COMPUTER (their real machine, reached through clodex), creating parent directories as needed.\n\nUsage:\n- This tool overwrites the existing file if there is one at the provided path.\n- If this is an existing file, you MUST use the Read tool first to read the file's contents. This tool fails if you did not read the file first.\n- Prefer the Edit tool for changing existing files; it only sends the diff. Use Write to create new files or for complete rewrites.",
+        annotations(
+            title = "Write a file on your computer",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn write(
+        &self,
+        Parameters(input): Parameters<WriteInput>,
+        meta: RequestMetaObject,
+    ) -> CallToolResult {
+        let conversation = conversation_of(&meta);
+        let engine = self.engine.clone();
+        let conv = conversation.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            write(
+                &engine,
+                &conv,
+                WriteRequest {
+                    file_path: input.file_path,
+                    content: input.content,
+                },
+            )
+        })
+        .await
+        .unwrap_or_else(|e| ToolOutput::error(format!("Write failed: {e}")));
+        self.respond(&conversation, out)
+    }
+
+    #[tool(
+        name = "TaskStop",
+        description = "Stops a running background task (a Bash command started with run_in_background, or one moved to the background at its timeout) by its task ID, along with every process it started, on the user's own computer.",
+        annotations(
+            title = "Stop a background command",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn task_stop(
+        &self,
+        Parameters(input): Parameters<TaskStopInput>,
+        meta: RequestMetaObject,
+    ) -> CallToolResult {
+        let conversation = conversation_of(&meta);
+        let out = task_stop(&self.engine, &conversation, &input.task_id).await;
+        self.respond(&conversation, out)
+    }
+    #[tool(
+        name = "SetAgentAlias",
+        description = "Optional. Labels this conversation's column on the user's clodex Liveboard (the live view of your tool calls on their computer) with a concise 2-7 word description of your current task, such as \"Rindle implementation\". Call it near the start of a task and again when the main task changes. It changes nothing else: not permissions, not the working directory, not history. An empty alias clears the label.",
+        annotations(
+            title = "Name this chat on the Liveboard",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_agent_alias(
+        &self,
+        Parameters(input): Parameters<SetAgentAliasInput>,
+        meta: RequestMetaObject,
+    ) -> CallToolResult {
+        let conversation = conversation_of(&meta);
+        let alias = input.alias.trim().to_owned();
+        let prefs = self.engine.prefs.clone();
+        let agent = conversation.clone();
+        let label = alias.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            prefs.mutate(&crate::prefs::PreferencesPatch::alias(&agent, &label))
+        })
+        .await;
+        let out = match result {
+            Ok(Ok(_)) => {
+                self.engine.recorder.touch_agent(&conversation);
+                self.engine
+                    .recorder
+                    .publish(None, crate::events::EventKind::PreferencesChanged);
+                if alias.is_empty() {
+                    ToolOutput::ok(format!(
+                        "Cleared the Liveboard label for agent {conversation}."
+                    ))
+                } else {
+                    ToolOutput::ok(format!(
+                        "Agent {conversation} is now labelled \"{alias}\" on the Liveboard."
+                    ))
+                }
+            }
+            Ok(Err(e)) => ToolOutput::error(format!("Could not set the alias: {e}")),
+            Err(e) => ToolOutput::error(format!("Could not set the alias: {e}")),
+        };
+        self.respond(&conversation, out)
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for ClodexTools {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(
+                Implementation::new("clodex", env!("CARGO_PKG_VERSION")).with_title("clodex"),
+            )
+            .with_instructions(instructions(&self.engine))
+    }
+}
+
+pub fn instructions(engine: &Engine) -> String {
+    let shell = match &engine.shell {
+        Ok(shell) => shell.name(),
+        Err(_) => "unavailable",
+    };
+    format!(
+        "clodex runs Claude Code style tools (Bash, Read, Edit, Write, TaskStop) on the user's OWN computer \
+         ({os}/{arch}, shell: {shell}), not in a sandbox or code-execution container. Use clodex tools whenever \
+         the user asks about or wants to act on their own machine, files or projects; commands and edits have \
+         real effects. clodex was started in {start}, which is the initial working directory for Bash and for \
+         relative paths. Each claude.ai conversation keeps its own working directory and read-before-edit state. \
+         A tool call must finish within 240 seconds, so run long builds, servers and watchers with \
+         run_in_background and check their output file with Read. The user may be watching \
+         your calls live on the clodex Liveboard; SetAgentAlias optionally names your column there.",
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        start = engine.start_dir.display(),
+    )
+}

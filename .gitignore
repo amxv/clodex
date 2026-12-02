@@ -3,3 +3,10 @@ tmp/
 target/
 .agents/gg/queue.md
 .intentionally-empty-file.o
+node_modules/
+dist/
+.vercel/
+.astro/
+.env*.local
+.vitest-attachments/
+__screenshots__/

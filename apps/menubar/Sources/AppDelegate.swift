@@ -1,0 +1,390 @@
+import AppKit
+import Foundation
+
+/// The clodex menu bar: start/stop (optionally with a TTL), the Liveboard,
+/// and login settings. Every action runs the `clodex` CLI.
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let clodex: Clodex
+    private let menu = NSMenu()
+    private var statusItem: NSStatusItem!
+    private var status = RuntimeStatus.unknown
+    private var preferences: LoginPreferences?
+    private var commandInFlight = false
+    private var pollTimer: Timer?
+
+    private static let ttlChoices: [(String, String)] = [
+        ("1 Hour", "1h"), ("4 Hours", "4h"), ("8 Hours", "8h"), ("1 Day", "1d"),
+    ]
+
+    private lazy var statusLine = infoItem("clodex is stopped", symbol: "circle")
+    private lazy var startItem = menuItem("Start clodex", action: #selector(start), symbol: "play.fill")
+    private lazy var startWithTTLItem: NSMenuItem = {
+        let item = NSMenuItem(title: "Start with Time Limit", action: nil, keyEquivalent: "")
+        item.image = symbol("timer", description: "Time limit")
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for (index, choice) in Self.ttlChoices.enumerated() {
+            let entry = NSMenuItem(title: choice.0, action: #selector(startWithTTL(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.tag = index
+            submenu.addItem(entry)
+        }
+        item.submenu = submenu
+        return item
+    }()
+    private lazy var stopItem = menuItem("Stop clodex", action: #selector(stop), symbol: "stop.fill")
+    private lazy var liveboardItem = menuItem("Open Liveboard", action: #selector(openLiveboard), symbol: "arrow.up.right")
+    private lazy var copyLiveboardItem = menuItem(
+        "Copy Liveboard Link", action: #selector(copyLiveboardLink), symbol: "doc.on.doc"
+    )
+    private lazy var startFolderItem = infoItem("Start Folder: ~", symbol: "folder.fill")
+    private lazy var changeFolderItem = menuItem(
+        "Change Start Folder…", action: #selector(changeStartFolder), symbol: "folder.badge.gearshape"
+    )
+    private lazy var launchAtLoginItem = menuItem("Launch Menu Bar at Login", action: #selector(toggleLaunchAtLogin))
+    private lazy var launchTunnelAtLoginItem = menuItem(
+        "Start clodex at Login", action: #selector(toggleLaunchTunnelAtLogin)
+    )
+    private lazy var connectorItem = menuItem(
+        "Copy Connector URL", action: #selector(copyConnectorURL), symbol: "link"
+    )
+    private lazy var versionItem: NSMenuItem = {
+        let version = Bundle.main.object(forInfoDictionaryKey: "ClodexVersion") as? String ?? "unknown"
+        return infoItem("clodex v\(version)")
+    }()
+    private lazy var quitItem = menuItem("Quit Menu Bar", action: #selector(quit))
+
+    init(clodex: Clodex) {
+        self.clodex = clodex
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = statusItem.button {
+            button.title = "C"
+            button.font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+            button.toolTip = "clodex"
+        }
+        menu.delegate = self
+        menu.autoenablesItems = false
+        menu.addItem(statusLine)
+        menu.addItem(.separator())
+        menu.addItem(startItem)
+        menu.addItem(startWithTTLItem)
+        menu.addItem(stopItem)
+        menu.addItem(liveboardItem)
+        menu.addItem(copyLiveboardItem)
+        menu.addItem(.separator())
+        let configure = NSMenu(title: "Configure")
+        configure.autoenablesItems = false
+        configure.addItem(startFolderItem)
+        configure.addItem(changeFolderItem)
+        configure.addItem(.separator())
+        configure.addItem(launchAtLoginItem)
+        configure.addItem(launchTunnelAtLoginItem)
+        configure.addItem(.separator())
+        configure.addItem(connectorItem)
+        configure.addItem(versionItem)
+        let configureItem = NSMenuItem(title: "Configure", action: nil, keyEquivalent: "")
+        configureItem.image = symbol("gearshape", description: "Configure clodex")
+        configureItem.submenu = configure
+        menu.addItem(configureItem)
+        menu.addItem(.separator())
+        menu.addItem(quitItem)
+        statusItem.menu = menu
+
+        refreshPreferences()
+        refreshStatusAsync()
+        if let prefs = preferences, prefs.launch_tunnel_at_login, let folder = validStartFolder {
+            // Opt-in: start clodex when the menu bar app launches at login.
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                guard let self, !self.clodex.status().running else { return }
+                DispatchQueue.main.async { self.beginStart(folder: folder, ttl: nil, showFailure: false) }
+            }
+        }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            self?.refreshStatusAsync()
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        copyLiveboardItem.title = "Copy Liveboard Link"
+        refreshPreferences()
+        launchAtLoginItem.state = launchAtLoginEnabled() ? .on : .off
+        if !commandInFlight {
+            apply(clodex.status())
+        }
+    }
+
+    // MARK: - Status
+
+    private func refreshStatusAsync() {
+        guard !commandInFlight else { return }
+        let clodex = self.clodex
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let status = clodex.status()
+            DispatchQueue.main.async {
+                guard let self, !self.commandInFlight else { return }
+                self.apply(status)
+            }
+        }
+    }
+
+    private func apply(_ status: RuntimeStatus) {
+        self.status = status
+        statusItem.button?.appearsDisabled = !status.running
+        if !status.configured {
+            statusLine.title = "Not set up: run `clodex setup`"
+            statusLine.image = symbol("exclamationmark.triangle", description: "Not set up")
+        } else if status.running {
+            var parts = ["clodex is running"]
+            if let tunnel = status.tunnelState { parts.append("tunnel \(tunnel)") }
+            if let left = status.ttlRemaining { parts.append("stops in \(left)") }
+            if status.backgroundTasks > 0 {
+                parts.append("\(status.backgroundTasks) background task\(status.backgroundTasks == 1 ? "" : "s")")
+            }
+            statusLine.title = parts.joined(separator: " · ")
+            statusLine.image = symbol(status.tunnelState == "ready" ? "circle.fill" : "circle.dotted",
+                                      description: "Running")
+        } else {
+            statusLine.title = "clodex is stopped"
+            statusLine.image = symbol("circle", description: "Stopped")
+        }
+        let canStart = status.configured && !status.running && validStartFolder != nil
+        startItem.title = status.running ? "clodex is Running" : "Start clodex"
+        startItem.isEnabled = canStart
+        startWithTTLItem.isEnabled = canStart
+        stopItem.isEnabled = status.running
+        liveboardItem.isEnabled = status.running
+        copyLiveboardItem.isEnabled = status.running
+        connectorItem.isEnabled = status.connectorURL != nil
+        if let dir = status.startDir, status.running {
+            startItem.toolTip = "Started in \(displayPath(dir))"
+        }
+    }
+
+    private func busy(_ title: String) {
+        commandInFlight = true
+        statusLine.title = title
+        for item in [startItem, startWithTTLItem, stopItem, liveboardItem, copyLiveboardItem] {
+            item.isEnabled = false
+        }
+    }
+
+    // MARK: - Preferences
+
+    private func refreshPreferences() {
+        preferences = clodex.loginPreferences()
+        let folder = configuredStartFolder
+        let unavailable = validStartFolder == nil ? " (Unavailable)" : ""
+        startFolderItem.title = "Start Folder: \(displayPath(folder))\(unavailable)"
+        launchTunnelAtLoginItem.state = preferences?.launch_tunnel_at_login == true ? .on : .off
+    }
+
+    private var configuredStartFolder: String {
+        preferences?.start_folder ?? FileManager.default.homeDirectoryForCurrentUser.path
+    }
+
+    private var validStartFolder: String? {
+        var isDirectory = ObjCBool(false)
+        let path = configuredStartFolder
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+              isDirectory.boolValue
+        else { return nil }
+        return path
+    }
+
+    private var menuBarExecutable: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/clodex-menubar")
+    }
+
+    private func launchAtLoginEnabled() -> Bool {
+        let helper = Clodex(executable: menuBarExecutable)
+        return helper.run(["--login-item-status"]).trimmed == "enabled"
+    }
+
+    // MARK: - Actions
+
+    @objc private func start() {
+        guard let folder = validStartFolder else {
+            showError("Start folder unavailable", detail: "Choose an existing start folder in Configure.")
+            return
+        }
+        beginStart(folder: folder, ttl: nil, showFailure: true)
+    }
+
+    @objc private func startWithTTL(_ sender: NSMenuItem) {
+        guard let folder = validStartFolder else {
+            showError("Start folder unavailable", detail: "Choose an existing start folder in Configure.")
+            return
+        }
+        beginStart(folder: folder, ttl: Self.ttlChoices[sender.tag].1, showFailure: true)
+    }
+
+    private func beginStart(folder: String, ttl: String?, showFailure: Bool) {
+        busy("Starting clodex…")
+        var arguments = ["start", folder]
+        if let ttl { arguments += ["--ttl", ttl] }
+        clodex.runAsync(arguments, loginEnvironment: true) { [weak self] result in
+            guard let self else { return }
+            self.commandInFlight = false
+            if !result.succeeded {
+                if showFailure {
+                    self.showError("Could not start clodex", detail: result.trimmed)
+                } else {
+                    NSLog("clodex login start failed: %@", result.output)
+                }
+            }
+            self.apply(self.clodex.status())
+        }
+    }
+
+    @objc private func stop() {
+        busy("Stopping clodex…")
+        clodex.runAsync(["stop"]) { [weak self] result in
+            guard let self else { return }
+            self.commandInFlight = false
+            if !result.succeeded {
+                self.showError("Could not stop clodex", detail: result.trimmed)
+            }
+            self.apply(self.clodex.status())
+        }
+    }
+
+    @objc private func openLiveboard() {
+        clodex.runAsync(["watch"]) { [weak self] result in
+            if !result.succeeded {
+                self?.showError("Could not open the Liveboard", detail: result.trimmed)
+            }
+        }
+    }
+
+    @objc private func copyLiveboardLink() {
+        clodex.runAsync(["watch", "--print"]) { [weak self] result in
+            guard let self else { return }
+            let url = result.output
+                .split(whereSeparator: \.isNewline)
+                .map(String.init)
+                .first { $0.hasPrefix("http://127.0.0.1:") }
+            guard result.succeeded, let url else {
+                self.showError("Could not copy the Liveboard link", detail: result.trimmed)
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url, forType: .string)
+            self.copyLiveboardItem.title = "Copied (works once, within 2 minutes)"
+        }
+    }
+
+    @objc private func copyConnectorURL() {
+        guard let url = status.connectorURL ?? clodex.status().connectorURL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url, forType: .string)
+    }
+
+    @objc private func changeStartFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose the folder clodex starts in"
+        panel.prompt = "Choose"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: validStartFolder ?? NSHomeDirectory(), isDirectory: true)
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let result = clodex.run(["autostart", "folder", path])
+        if !result.succeeded {
+            showError("Could not save the start folder", detail: result.trimmed)
+        }
+        refreshPreferences()
+        apply(clodex.status())
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        let enabled = launchAtLoginEnabled()
+        if enabled, preferences?.launch_tunnel_at_login == true {
+            // Starting clodex at login needs the menu bar app at login.
+            _ = clodex.run(["autostart", "disable"])
+        }
+        let helper = Clodex(executable: menuBarExecutable)
+        let result = helper.run([enabled ? "--unregister-login-item" : "--register-login-item"])
+        if !result.succeeded {
+            showError("Launch at Login could not be changed", detail: result.trimmed)
+        }
+        refreshPreferences()
+        launchAtLoginItem.state = launchAtLoginEnabled() ? .on : .off
+    }
+
+    @objc private func toggleLaunchTunnelAtLogin() {
+        if preferences?.launch_tunnel_at_login == true {
+            let result = clodex.run(["autostart", "disable"])
+            if !result.succeeded { showError("Could not change Start clodex at Login", detail: result.trimmed) }
+        } else {
+            guard let folder = validStartFolder else {
+                showError("Start folder unavailable", detail: "Choose an existing start folder first.")
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "Start clodex at login?"
+            alert.informativeText = "When you log in, clodex will start in \(displayPath(folder)) and claude.ai can reach this computer until you stop it. clodex is a trusted-host tool, not a sandbox."
+            alert.addButton(withTitle: "Start at Login")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let result = clodex.run(["autostart", "enable", folder])
+            if !result.succeeded {
+                showError("Could not change Start clodex at Login", detail: result.trimmed)
+            } else if !launchAtLoginEnabled() {
+                _ = Clodex(executable: menuBarExecutable).run(["--register-login-item"])
+            }
+        }
+        refreshPreferences()
+        launchAtLoginItem.state = launchAtLoginEnabled() ? .on : .off
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - Helpers
+
+    private func menuItem(_ title: String, action: Selector, symbol name: String? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        if let name { item.image = symbol(name, description: title) }
+        return item
+    }
+
+    private func infoItem(_ title: String, symbol name: String? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        if let name { item.image = symbol(name, description: title) }
+        return item
+    }
+
+    private func symbol(_ name: String, description: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
+        image?.isTemplate = true
+        return image
+    }
+
+    private func displayPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") { return "~/" + path.dropFirst(home.count + 1) }
+        return path
+    }
+
+    private func showError(_ title: String, detail: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail.isEmpty ? "clodex reported an error." : detail
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+}

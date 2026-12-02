@@ -1,0 +1,55 @@
+---
+import { getCollection } from "astro:content";
+import BaseLayout from "zuedocs/layouts/BaseLayout.astro";
+import { docCategories, primaryNav, siteConfig } from "../../data/docs";
+
+const entries = (await getCollection("docs")).sort((a, b) => a.data.order - b.data.order);
+const grouped = docCategories.map((category) => ({
+  category,
+  entries: entries.filter((entry) => entry.data.category === category)
+}));
+---
+
+<BaseLayout
+  title={`${siteConfig.name} Docs`}
+  description="clodex guides: install, Cloudflare setup, daily use, the Liveboard and menu bar, plus the tool, security and command reference."
+  siteConfig={siteConfig}
+  primaryNav={primaryNav}
+>
+  <section class="shell docs-index-hero">
+    <div class="docs-index-hero__head">
+      <div>
+        <p class="section-label">Documentation</p>
+        <h1>Put claude.ai on your own computer.</h1>
+      </div>
+    </div>
+    <p>
+      Start with the Quick start to install clodex, connect it to claude.ai through Cloudflare, and run your
+      first chat. Guides cover daily use, the Liveboard and the menu bar; Reference covers the exact tool
+      contract, the security model and every command.
+    </p>
+  </section>
+  <section class="shell docs-index">
+    {grouped.map((group) => (
+      <section class="docs-index__group">
+        <div class="docs-index__group-head">
+          <p class="section-label">{group.category}</p>
+        </div>
+        <div class="docs-index__cards">
+          {group.entries.map((entry) => (
+            <a class="docs-index__card" href={`/docs/${entry.id}`}>
+              <h2>{entry.data.title}</h2>
+              <p>{entry.data.description}</p>
+              <span>Open guide</span>
+            </a>
+          ))}
+        </div>
+      </section>
+    ))}
+  </section>
+</BaseLayout>
+
+
+<script>
+  import "zuedocs/docsEnhancements";
+</script>

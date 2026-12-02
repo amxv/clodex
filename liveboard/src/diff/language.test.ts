@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+
+import { EAGER_DIFF_LANGUAGES, resolveDiffSyntaxLanguage } from './language'
+
+describe('diff language mapping', () => {
+  it('maps the eager common Zodex file set without a network language load', () => {
+    expect(resolveDiffSyntaxLanguage('src/main.rs')).toBe('rust')
+    expect(resolveDiffSyntaxLanguage('ui/View.tsx')).toBe('typescript')
+    expect(resolveDiffSyntaxLanguage('ui/worker.mts')).toBe('typescript')
+    expect(resolveDiffSyntaxLanguage('legacy/bridge.cts')).toBe('typescript')
+    expect(resolveDiffSyntaxLanguage('client.jsx')).toBe('javascript')
+    expect(resolveDiffSyntaxLanguage('worker.mjs')).toBe('javascript')
+    expect(resolveDiffSyntaxLanguage('config.cjs')).toBe('javascript')
+    expect(resolveDiffSyntaxLanguage('cmd/server.go')).toBe('go')
+    expect(resolveDiffSyntaxLanguage('scripts/build.sh')).toBe('bash')
+    expect(resolveDiffSyntaxLanguage('shell/login.zsh')).toBe('bash')
+    expect(resolveDiffSyntaxLanguage('shell/config.fish')).toBe('bash')
+    expect(resolveDiffSyntaxLanguage('tools/check.pyw')).toBe('python')
+    expect(resolveDiffSyntaxLanguage('ui/styles.css')).toBe('css')
+    expect(resolveDiffSyntaxLanguage('tsconfig.jsonc')).toBe('json')
+    expect(resolveDiffSyntaxLanguage('Cargo.toml')).toBe('ini')
+    expect(resolveDiffSyntaxLanguage('.config/app.ini')).toBe('ini')
+    expect(resolveDiffSyntaxLanguage('README.md')).toBe('markdown')
+    expect(resolveDiffSyntaxLanguage('docs/intro.mdx')).toBe('markdown')
+    expect(resolveDiffSyntaxLanguage('config/app.yaml')).toBe('yaml')
+    expect(resolveDiffSyntaxLanguage('.github/workflows/ci.yml')).toBe('yaml')
+    expect(resolveDiffSyntaxLanguage('index.html')).toBe('xml')
+    expect(resolveDiffSyntaxLanguage('icons/logo.svg')).toBe('xml')
+    expect(resolveDiffSyntaxLanguage('schema.xml')).toBe('xml')
+    expect(resolveDiffSyntaxLanguage('db/query.sql')).toBe('sql')
+    expect(resolveDiffSyntaxLanguage('db/query.psql')).toBe('sql')
+    expect(resolveDiffSyntaxLanguage('src/Main.java')).toBe('java')
+    expect(resolveDiffSyntaxLanguage('include/main.hpp')).toBe('cpp')
+    expect(resolveDiffSyntaxLanguage('src/main.cpp')).toBe('cpp')
+    expect(resolveDiffSyntaxLanguage('src/main.cc')).toBe('cpp')
+    expect(resolveDiffSyntaxLanguage('src/Main.kt')).toBe('kotlin')
+    expect(resolveDiffSyntaxLanguage('build.gradle.kts')).toBe('kotlin')
+    expect(resolveDiffSyntaxLanguage('src/App.swift')).toBe('swift')
+    expect(resolveDiffSyntaxLanguage('Dockerfile')).toBe('dockerfile')
+    expect(resolveDiffSyntaxLanguage('docker/Dockerfile.release')).toBe('dockerfile')
+    expect(resolveDiffSyntaxLanguage('Containerfile')).toBe('dockerfile')
+    expect(resolveDiffSyntaxLanguage('Containerfile.dev')).toBe('dockerfile')
+    expect(resolveDiffSyntaxLanguage('images/base.dockerfile')).toBe('dockerfile')
+    expect(resolveDiffSyntaxLanguage('fix.patch')).toBe('diff')
+    expect(resolveDiffSyntaxLanguage('src/changes.diff')).toBe('diff')
+    expect(resolveDiffSyntaxLanguage('Makefile')).toBeNull()
+    expect(EAGER_DIFF_LANGUAGES).toEqual([
+      'rust',
+      'typescript',
+      'javascript',
+      'go',
+      'bash',
+      'python',
+      'css',
+      'json',
+      'ini',
+      'markdown',
+      'yaml',
+      'xml',
+      'sql',
+      'java',
+      'cpp',
+      'kotlin',
+      'swift',
+      'dockerfile',
+      'diff',
+    ])
+  })
+})

@@ -10,7 +10,7 @@ name = "clodex"
 presets = ["rust"]
 
 [run.env]
-PATH = "/usr/local/zig:$PATH"
+PATH = "/usr/local/zig:$HOME/.bun/bin:$PATH"
 
 # Rust is never built on the developer's Mac. macOS binaries are
 # cross-compiled here with cargo-zigbuild and fetched back.
@@ -22,7 +22,7 @@ key_files = ["boatparty.toml"]
 timeout_seconds = 1200
 run = '''
 set -e
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
+rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu
 command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild
 if ! [ -x /usr/local/zig/zig ]; then
   tmp=$(mktemp -d)
@@ -31,6 +31,29 @@ if ! [ -x /usr/local/zig/zig ]; then
 fi
 '''
 
+# The Liveboard (SolidJS) is built with bun and embedded into the binary.
+[[ensure]]
+name = "bun"
+timeout_seconds = 600
+run = '''
+set -e
+if ! [ -x "$HOME/.bun/bin/bun" ]; then
+  curl -fsSL https://bun.sh/install | bash
+fi
+'''
+
+# Wine runs the Windows test suite on the Linux sandbox.
+[[ensure]]
+name = "wine"
+timeout_seconds = 900
+run = '''
+set -e
+command -v wine >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wine64; }
+'''
+
 [commands]
-check = "cargo fmt --check && cargo clippy -- -D warnings && cargo clippy --all-targets -- -D warnings && cargo test"
-mac-spike = "cargo zigbuild --release --target aarch64-apple-darwin -p clodex-auth-spike"
+liveboard = "cd liveboard && bun install --frozen-lockfile && bun run check"
+check = "cd liveboard && bun install --frozen-lockfile && bun run check && cd .. && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
+dist = "bash scripts/dist.sh"
+cross = "bash scripts/cross-check.sh"
+mac = "cd liveboard && bun install --frozen-lockfile && bun run build && cd .. && SDKROOT=$(scripts/macos-sdkroot.sh) cargo zigbuild --release --target aarch64-apple-darwin"

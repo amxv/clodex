@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Rust + Liveboard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Liveboard typecheck, tests and build
+        working-directory: liveboard
+        run: bun install --frozen-lockfile && bun run check
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  docs:
+    name: Docs site
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - working-directory: docs
+        run: bun install --frozen-lockfile && bun run check && bun run build
+
+  menubar:
+    name: macOS menu bar app
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: apps/menubar/build.sh "$RUNNER_TEMP/Clodex.app" arm64
+      - run: codesign --verify --strict "$RUNNER_TEMP/Clodex.app"
