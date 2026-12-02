@@ -1,6 +1,8 @@
 //! What a conversation learns about this computer on its first calls: the
 //! user's CLAUDE.md and skills once, a project's CLAUDE.md and skills the
 //! first time it works there, and a hook (the Liveboard link copy) once.
+//! Drives Bash, so Unix only, like tests/bash.rs.
+#![cfg(unix)]
 
 mod common;
 

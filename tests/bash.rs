@@ -211,3 +211,28 @@ async fn output_is_recorded_for_history_and_liveboard() {
     }
     assert!(saw_chunk);
 }
+
+#[tokio::test]
+async fn a_background_command_nobody_waits_for_stops_counting_as_running() {
+    let t = engine();
+    let mut request = req("sleep 1");
+    request.run_in_background = true;
+    let started = run_bash(&t.engine, "c", request).await;
+    assert!(!started.is_error, "{started:?}");
+    assert_eq!(t.engine.tasks.running_count(), 1);
+    let before = t.engine.activity_snapshot().last_activity_ms;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while t.engine.tasks.running_count() > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Ended with no one subscribed to its end: it must not stay "running"
+    // (that would block automatic updates and make shutdown kill a stale pid).
+    assert_eq!(t.engine.tasks.running_count(), 0);
+    assert!(t.engine.tasks.running().is_empty());
+    let after = t.engine.activity_snapshot();
+    assert!(!after.busy());
+    assert!(
+        after.last_activity_ms > before,
+        "its end counts as activity"
+    );
+}

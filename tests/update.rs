@@ -1,7 +1,10 @@
 //! Automatic updates against a running runtime: the runtime refuses to stop
 //! while a tool call or command runs or before the idle window has passed,
 //! and the update worker installs a checked release and starts clodex again
-//! in the same folder with the time it had left.
+//! in the same folder with the time it had left. Unix only: the stand-in
+//! release binary is a shell script (Windows swaps are unit-tested in
+//! `update::install`).
+#![cfg(unix)]
 
 mod common;
 
@@ -14,6 +17,11 @@ use clodex::update::worker::{self, Log, Mode, Options};
 use clodex::update::{OutcomeKind, UpdateState};
 use common::*;
 use serde_json::{Value, json};
+
+/// These tests fork commands (tar, the fake release binary, Bash) while
+/// holding locks and binding ports; a fork in a parallel test briefly
+/// inherits those descriptors. Run them one at a time.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -65,6 +73,7 @@ async fn kill_background(runtime: &Runtime) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_runtime_stops_for_an_update_only_when_idle() {
+    let _serial = SERIAL.lock().await;
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(home.path());
     let runtime = start(&paths, home.path(), None).await;
@@ -217,9 +226,9 @@ fn binary(bin: &Path) -> String {
     std::fs::read_to_string(bin.join("clodex")).unwrap()
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_worker_waits_for_idle_then_restarts_in_the_same_folder_with_the_time_left() {
+    let _serial = SERIAL.lock().await;
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(&home.path().join("clodex"));
     let work = clodex::paths::canonical_path(home.path())
@@ -317,9 +326,9 @@ async fn the_worker_waits_for_idle_then_restarts_in_the_same_folder_with_the_tim
     assert!(log.contains("checksum verified"), "{log}");
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_clodex_is_updated_and_stays_stopped() {
+    let _serial = SERIAL.lock().await;
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(&home.path().join("clodex"));
     let bin = install_dir(home.path());
@@ -346,9 +355,9 @@ async fn a_stopped_clodex_is_updated_and_stays_stopped() {
     assert_eq!(binary(&bin), "old");
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_checksum_installs_nothing_and_is_reported() {
+    let _serial = SERIAL.lock().await;
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(&home.path().join("clodex"));
     let bin = install_dir(home.path());
@@ -396,9 +405,9 @@ async fn a_bad_checksum_installs_nothing_and_is_reported() {
     assert!(summary.notices[0].contains("checksum mismatch"));
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_release_that_needs_a_newer_relay_is_held_back() {
+    let _serial = SERIAL.lock().await;
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(&home.path().join("clodex"));
     paths.ensure().unwrap();

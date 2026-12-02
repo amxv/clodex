@@ -93,15 +93,25 @@ impl UpdateLock {
     pub fn acquire(paths: &Paths) -> Result<Self> {
         use fs2::FileExt;
         paths.ensure()?;
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(paths.update_lock())
-            .context("open the update lock")?;
-        file.try_lock_exclusive()
-            .map_err(|_| anyhow!("another clodex update is already running"))?;
-        Ok(Self { _file: file })
+        // A process forked elsewhere in this program can briefly hold a
+        // just-released lock (it inherits the descriptor until it execs), so
+        // a busy lock is retried for a moment before giving up.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(paths.update_lock())
+                .context("open the update lock")?;
+            if file.try_lock_exclusive().is_ok() {
+                return Ok(Self { _file: file });
+            }
+            if Instant::now() > deadline {
+                bail!("another clodex update is already running");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     pub fn is_free(paths: &Paths) -> bool {

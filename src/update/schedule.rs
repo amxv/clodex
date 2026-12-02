@@ -33,7 +33,11 @@ pub fn spawn_worker(paths: &Paths, runtime: Option<&str>) -> Result<()> {
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log));
     crate::lifecycle::detach(&mut cmd);
-    cmd.spawn().context("start the update worker")?;
+    let mut child = cmd.spawn().context("start the update worker")?;
+    // Reap it when it exits (it may outlive this process, which is fine).
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 

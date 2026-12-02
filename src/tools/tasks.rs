@@ -315,7 +315,9 @@ pub async fn spawn_job(
         // Record the end before the job stops counting as running, so an
         // update never sees a gap with neither.
         activity.touch(now_ms());
-        let _ = waiter_job.end_tx.send(Some(end));
+        // send_replace, not send: send drops the value when nobody is
+        // subscribed, which left an unobserved background job "running".
+        waiter_job.end_tx.send_replace(Some(end));
     });
     Ok(job)
 }
