@@ -22,17 +22,17 @@ CI (`.github/workflows/ci.yml`) runs clippy and the test suite natively on Linux
 
 ## Releases
 
-Pushing a `v*` tag that matches the `Cargo.toml` version runs `.github/workflows/release.yml`. Each target builds and runs its tests on its own native GitHub runner, in parallel:
+Pushing a `v*` tag that matches the `Cargo.toml` version runs `.github/workflows/release.yml`. Every target builds and runs its test suite on native GitHub runners, all in parallel:
 
-| Archive | Runner |
-| --- | --- |
-| `clodex-aarch64-apple-darwin.tar.gz` | `macos-15` (Apple Silicon) |
-| `clodex-x86_64-apple-darwin.tar.gz` | `macos-15-intel` |
-| `clodex-x86_64-unknown-linux-musl.tar.gz` | `ubuntu-24.04`, static with `musl-gcc` |
-| `clodex-aarch64-unknown-linux-musl.tar.gz` | `ubuntu-24.04-arm`, static with `musl-gcc` |
-| `clodex-x86_64-pc-windows-gnu.zip` | `windows-2025`, MinGW toolchain |
+| Archive | Release build | Tests |
+| --- | --- | --- |
+| `clodex-aarch64-apple-darwin.tar.gz` | `macos-15` (Apple Silicon) | `macos-15` |
+| `clodex-x86_64-apple-darwin.tar.gz` | `macos-15` (Apple toolchain, x86_64 target) | `macos-15-intel` |
+| `clodex-x86_64-unknown-linux-musl.tar.gz` | `ubuntu-24.04`, static with `musl-gcc` | `ubuntu-24.04` |
+| `clodex-aarch64-unknown-linux-musl.tar.gz` | `ubuntu-24.04-arm`, static with `musl-gcc` | `ubuntu-24.04-arm` |
+| `clodex-x86_64-pc-windows-gnu.zip` | `windows-2025`, MinGW toolchain | `windows-2025` |
 
-`scripts/package.sh <target>` runs the built binary, packs it with the README, and on macOS builds and ad-hoc signs `Clodex.app` for the same architecture and adds it to the archive. A final job checks that all five archives are present and writes `SHA256SUMS`, and only a tag push publishes the GitHub Release. The install scripts at `/install.sh` and `/install.ps1` download from the latest release.
+After `cargo build --release`, `scripts/package.sh <target>` runs the binary, packs it with the README, and on macOS builds and ad-hoc signs `Clodex.app` for the same architecture and adds it to the archive. Once every build and test job passes, a final job checks that all five archives are present and writes `SHA256SUMS`, and only a tag push publishes the GitHub Release. The install scripts at `/install.sh` and `/install.ps1` download from the latest release.
 
 To rehearse a release without publishing, run the workflow by hand (`gh workflow run release.yml --ref <branch>`). It builds, tests and packages every target and uploads the archives and `SHA256SUMS` as the `dist` artifact, and skips the publish job.
 
