@@ -22,8 +22,9 @@ jobs:
         include:
           - name: Linux
             os: ubuntu-24.04
+          # Use the Intel pool for CI. Release builds and tests cover Apple Silicon.
           - name: macOS
-            os: macos-15
+            os: macos-15-intel
           - name: Windows
             os: windows-2025
             # The release ships the MinGW (x86_64-pc-windows-gnu) build.
@@ -63,7 +64,7 @@ jobs:
 
   menubar:
     name: macOS menu bar app
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: apps/menubar/build.sh "$RUNNER_TEMP/Clodex.app" arm64

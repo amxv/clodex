@@ -98,20 +98,12 @@ pub fn engine_with_context(context: Option<clodex::context::ContextProvider>) ->
     }
 }
 
-pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 pub fn test_config() -> Config {
     Config {
         relay_url: "http://127.0.0.1:9".into(),
         account_id: "acct".into(),
         worker_name: "clodex-test".into(),
-        liveboard_port: free_port(),
+        liveboard_port: 0, // Let the runtime bind an available port atomically.
         history_retention_days: 60,
     }
 }

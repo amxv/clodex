@@ -123,6 +123,9 @@ pub async fn start_runtime(paths: Paths, config: Config, options: ServeOptions) 
             )
         })?;
 
+    let liveboard_addr = liveboard_listener.local_addr()?;
+    let liveboard_port = liveboard_addr.port();
+
     let runtime_id = new_id(10);
     let started_at = now_ms();
     let expires_at = options.ttl.map(|ttl| started_at + ttl.as_millis() as i64);
@@ -172,9 +175,8 @@ pub async fn start_runtime(paths: Paths, config: Config, options: ServeOptions) 
         Some(context),
     );
     if options.copy_liveboard_links {
-        let port = config.liveboard_port;
         let _ = engine.on_first_call.set(Box::new(move |agent: &str| {
-            crate::clipboard::copy_focused_link(agent, port);
+            crate::clipboard::copy_focused_link(agent, liveboard_port);
         }));
     }
 
@@ -214,7 +216,7 @@ pub async fn start_runtime(paths: Paths, config: Config, options: ServeOptions) 
         started_at,
         expires_at,
         start_dir: start_dir.to_string_lossy().into_owned(),
-        liveboard_port: config.liveboard_port,
+        liveboard_port,
         control_token: control_token.clone(),
     };
     let public_state = json!({
@@ -228,7 +230,7 @@ pub async fn start_runtime(paths: Paths, config: Config, options: ServeOptions) 
     });
     let live_state = LiveboardState::new(
         engine.clone(),
-        config.liveboard_port,
+        liveboard_port,
         control_token,
         public_state,
         link_rx,

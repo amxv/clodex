@@ -43,15 +43,15 @@ fn options(dir: &std::path::Path, ttl: Option<Duration>) -> ServeOptions {
 async fn ttl_expiry_stops_the_runtime_and_is_recorded() {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(home.path());
-    let config = test_config();
     let runtime = start_runtime(
         paths.clone(),
-        config.clone(),
+        test_config(),
         options(home.path(), Some(Duration::from_millis(1500))),
     )
     .await
     .unwrap();
     assert!(RuntimeFile::read(&paths).unwrap().is_some());
+    let health_url = runtime.runtime_file.control_url("/healthz");
     let reason = tokio::time::timeout(Duration::from_secs(15), runtime.wait())
         .await
         .expect("runtime should stop by itself")
@@ -59,13 +59,7 @@ async fn ttl_expiry_stops_the_runtime_and_is_recorded() {
     assert_eq!(reason, "TTL expired");
     assert!(RuntimeFile::read(&paths).unwrap().is_none());
     // Nothing listens any more.
-    let gone = client()
-        .get(format!(
-            "http://127.0.0.1:{}/healthz",
-            config.liveboard_port
-        ))
-        .send()
-        .await;
+    let gone = client().get(health_url).send().await;
     assert!(gone.is_err());
     let history = History::open(&paths.history_db()).unwrap();
     let runs = history.runtimes(5).unwrap();
