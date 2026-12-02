@@ -29,6 +29,8 @@ cp README.md "$binary" "$stage/$name/"
 case "$target" in
   *-apple-darwin)
     case "$target" in aarch64-*) arch=arm64 ;; *) arch=x86_64 ;; esac
+    # The linker ad-hoc signs arm64 binaries only; sign both the same way.
+    codesign --force --sign - "$stage/$name/clodex"
     codesign --verify --strict "$stage/$name/clodex"
     apps/menubar/build.sh "$stage/$name/Clodex.app" "$arch" >/dev/null
     codesign --verify --strict "$stage/$name/Clodex.app"
