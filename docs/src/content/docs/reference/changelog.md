@@ -5,6 +5,19 @@ order: 5
 category: Reference
 ---
 
+## 0.2.0
+
+clodex now reaches claude.ai through a small relay in your own free Cloudflare account, replacing the Cloudflare Tunnel and Access setup. You no longer need a domain, Cloudflare Zero Trust, payment details or `cloudflared`.
+
+- `clodex setup` is interactive. It opens a pre-filled Cloudflare token page (one permission: Workers Scripts: Edit), deploys the relay to a `workers.dev` address, and prints the connector URL. The token is not saved.
+- Connect claude.ai with a one-time pairing code from `clodex pair` or the menu bar's **Connect claude.ai…**. `clodex disconnect` signs claude.ai out.
+- While clodex is stopped, the connector stays healthy in claude.ai. Tool calls report that clodex is off, and work again as soon as you start it, with no reconnect.
+- The relay stays within the Workers Free plan: every request measured under 4 ms of CPU.
+- Foreground `Bash` stops at 200 seconds and moves the command to the background, because claude.ai gives up on a tool call at 230 seconds, not 240. A cancelled call also moves to the background now.
+- The `Write` tool is gone. Claude creates files with `Bash` and changes them with `Edit`.
+- The menu bar item no longer shows a hover tooltip.
+- Upgrading from 0.1.x: stop clodex, install, run `clodex setup`, then in claude.ai remove the old connector, add the new URL and enter the pairing code. clodex does not delete the old Access app, tunnel or DNS record; remove them in Cloudflare if nothing else uses them.
+
 ## 0.1.1
 
 - Menu bar: Start items show only while clodex is stopped and Stop only while it is running, the menu updates live while open (including CLI starts and time-limit expiry), and every item has an icon, kept visible on macOS 27.
