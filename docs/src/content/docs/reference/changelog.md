@@ -5,6 +5,15 @@ order: 5
 category: Reference
 ---
 
+## 0.3.0
+
+- Automatic updates: clodex checks for a new release once a day and installs it only while it is stopped or has been idle for 10 minutes, with no command running. A running clodex restarts in the same folder with the same time left, and the connector stays healthy in claude.ai meanwhile. Downloads are verified against `SHA256SUMS`, never downgrade, and an update that needs a newer relay waits and asks you to run `clodex setup`. `clodex update` installs now, `clodex update --check` only looks, and `clodex update --auto off` opts out. The menu bar has matching items under Configure.
+- The Liveboard opens at `http://127.0.0.1:<port>/` with no login code. It only answers requests from this computer's own Liveboard page: other websites, other local ports and DNS rebinding are refused. `clodex liveboard-port` changes the port.
+- The first tool call of each chat brings your Claude Code instructions (`CLAUDE.md` in `$CLAUDE_CONFIG_DIR`, default `~/.claude`) and your skill list, and the first call in a folder brings that project's `CLAUDE.md` files and skills.
+- A new chat's first tool call copies its Liveboard link to the clipboard, with a toast on macOS.
+- Menu bar: Connect claude.ai… moved into Configure, which also shows the version and has Change Liveboard Port….
+- Fixed: a background command that finished while nobody was waiting on it stayed "running" forever.
+
 ## 0.2.0
 
 clodex now reaches claude.ai through a small relay in your own free Cloudflare account, replacing the Cloudflare Tunnel and Access setup. You no longer need a domain, Cloudflare Zero Trust, payment details or `cloudflared`.
