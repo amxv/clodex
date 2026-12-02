@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Menu bar: Start items show only while clodex is stopped and Stop only while it is running, the menu updates live while open (including CLI starts and time-limit expiry), and every item has an icon, kept visible on macOS 27.
+- Releases build natively on GitHub Actions for each platform and run the test suite on real macOS (Apple Silicon and Intel), Linux (x86_64 and arm64) and Windows hosts.
+
 ## 0.1.0
 
 First release.
