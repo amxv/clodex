@@ -18,6 +18,10 @@ struct RuntimeStatus {
     var expiresAtMs: Double?
     var nowMs: Double?
     var backgroundTasks: Int
+    /// Things to act on: failed updates, a relay that needs `clodex setup`.
+    var notices: [String] = []
+    /// A newer release than the installed one, if the last check found one.
+    var availableVersion: String?
 
     static let unknown = RuntimeStatus(
         configured: false, running: false, connectorURL: nil, relayState: nil,
@@ -52,6 +56,27 @@ struct RuntimeStatus {
             nowMs: (state?["now"] as? NSNumber)?.doubleValue,
             backgroundTasks: (state?["background_tasks"] as? [Any])?.count ?? 0
         )
+        notices = object["notices"] as? [String] ?? []
+        let update = object["update"] as? [String: Any]
+        if let latest = update?["latest_version"] as? String,
+           let current = update?["current_version"] as? String,
+           Self.isNewer(latest, than: current) {
+            availableVersion = latest
+        }
+    }
+
+    /// Compare "1.2.3" versions (pre-release suffixes are ignored).
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        func parts(_ v: String) -> [Int] {
+            let core = v.split(separator: "-").first.map(String.init) ?? v
+            return core.split(separator: ".").map { Int($0) ?? 0 }
+        }
+        let x = parts(a), y = parts(b)
+        for i in 0..<max(x.count, y.count) {
+            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+            if l != r { return l > r }
+        }
+        return false
     }
 
     /// Time left before the TTL stops clodex, e.g. "3h 12m".
@@ -75,10 +100,19 @@ struct PairingCode: Decodable {
     let connector_url: String
 }
 
+/// What `clodex update --check --json` reports.
+struct UpdateCheck: Decodable {
+    let current_version: String
+    let latest_version: String
+    let update_available: Bool
+}
+
 /// What `clodex autostart status --json` reports.
 struct LoginPreferences: Decodable {
     let start_folder: String?
     let launch_tunnel_at_login: Bool
+    /// Missing from older CLIs, where there were no automatic updates.
+    let automatic_updates: Bool?
 }
 
 /// Runs the `clodex` CLI. The menu bar app holds no state of its own.

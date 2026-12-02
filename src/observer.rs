@@ -36,17 +36,6 @@ fn internal(e: impl std::fmt::Display) -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
 }
 
-fn authorize(state: &LiveboardState, headers: &HeaderMap) -> Result<(), Response> {
-    if state.has_session(headers) {
-        Ok(())
-    } else {
-        Err(error(
-            StatusCode::UNAUTHORIZED,
-            "not signed in; run `clodex watch`",
-        ))
-    }
-}
-
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, Response> {
@@ -68,8 +57,7 @@ fn freshest(state: &LiveboardState, inv: Invocation) -> Invocation {
     }
 }
 
-pub async fn status(State(state): State<Arc<LiveboardState>>, headers: HeaderMap) -> ApiResult {
-    authorize(&state, &headers)?;
+pub async fn status(State(state): State<Arc<LiveboardState>>) -> ApiResult {
     let recorder = &state.engine.recorder;
     Ok(Json(json!({
         "schema_version": OBSERVER_API_VERSION,
@@ -82,8 +70,7 @@ pub async fn status(State(state): State<Arc<LiveboardState>>, headers: HeaderMap
     .into_response())
 }
 
-pub async fn agents(State(state): State<Arc<LiveboardState>>, headers: HeaderMap) -> ApiResult {
-    authorize(&state, &headers)?;
+pub async fn agents(State(state): State<Arc<LiveboardState>>) -> ApiResult {
     Ok(Json(json!({
         "schema_version": OBSERVER_API_VERSION,
         "runtime_id": runtime_id(&state),
@@ -92,12 +79,7 @@ pub async fn agents(State(state): State<Arc<LiveboardState>>, headers: HeaderMap
     .into_response())
 }
 
-pub async fn agent(
-    State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> ApiResult {
-    authorize(&state, &headers)?;
+pub async fn agent(State(state): State<Arc<LiveboardState>>, Path(id): Path<String>) -> ApiResult {
     validate_agent_id(&id).map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
     let agent = match state.engine.recorder.agent(&id) {
         Some(agent) => serde_json::to_value(agent).map_err(internal)?,
@@ -143,10 +125,8 @@ fn decode_cursor(mode: char, cursor: Option<&str>) -> Result<Option<Cursor>, Res
 
 pub async fn timeline(
     State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
     Query(q): Query<TimelineQuery>,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     if let Some(agent) = q.agent_id.as_deref() {
         validate_agent_id(agent).map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
     }
@@ -239,10 +219,8 @@ async fn load_seq(state: &LiveboardState, seq: i64) -> Result<Invocation, Respon
 
 pub async fn timeline_detail(
     State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     let inv = load(&state, &id).await?;
     Ok(Json(json!({
         "schema_version": OBSERVER_API_VERSION,
@@ -260,10 +238,8 @@ pub struct DiffBatchQuery {
 
 pub async fn timeline_diffs(
     State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
     Query(q): Query<DiffBatchQuery>,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     let ids: Vec<&str> = q
         .presentation_ids
         .split(',')
@@ -292,10 +268,8 @@ pub async fn timeline_diffs(
 
 pub async fn timeline_checkpoints(
     State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     let inv = load(&state, &id).await?;
     Ok(Json(json!({
         "schema_version": OBSERVER_API_VERSION,
@@ -358,10 +332,8 @@ async fn output_metadata_value(
 
 pub async fn invocation_detail(
     State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
     Path(seq): Path<i64>,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     let inv = load_seq(&state, seq).await?;
     let output = output_metadata_value(&state, &inv).await?;
     let failed = matches!(inv.status, Status::Error | Status::Killed);
@@ -401,10 +373,8 @@ pub async fn invocation_detail(
 
 pub async fn output_metadata(
     State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
     Path(seq): Path<i64>,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     let inv = load_seq(&state, seq).await?;
     let output = output_metadata_value(&state, &inv).await?;
     Ok(Json(json!({
@@ -425,11 +395,9 @@ pub struct OutputQuery {
 
 pub async fn output(
     State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
     Path(seq): Path<i64>,
     Query(q): Query<OutputQuery>,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     let view = q.view.unwrap_or_else(|| "display".into());
     if view != "display" && view != "raw" {
         return Err(error(
@@ -562,10 +530,8 @@ fn live_json(runtime: &str, event: &LiveEvent, diffs: Diffs) -> Value {
 
 pub async fn events(
     State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
     Query(q): Query<EventsQuery>,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     let output_agents: HashSet<String> = q
         .output_agent_ids
         .as_deref()
@@ -626,11 +592,7 @@ pub async fn events(
         .into_response())
 }
 
-pub async fn get_preferences(
-    State(state): State<Arc<LiveboardState>>,
-    headers: HeaderMap,
-) -> ApiResult {
-    authorize(&state, &headers)?;
+pub async fn get_preferences(State(state): State<Arc<LiveboardState>>) -> ApiResult {
     let prefs = state.engine.prefs.clone();
     Ok(Json(blocking(move || prefs.load()).await?).into_response())
 }
@@ -655,7 +617,6 @@ pub async fn patch_preferences(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     require_json(&headers)?;
     let patch: PreferencesPatch = serde_json::from_slice(&body)
         .map_err(|e| error(StatusCode::BAD_REQUEST, format!("invalid preferences: {e}")))?;
@@ -681,7 +642,6 @@ pub async fn open_file(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult {
-    authorize(&state, &headers)?;
     require_json(&headers)?;
     let request: OpenFile = serde_json::from_slice(&body)
         .map_err(|e| error(StatusCode::BAD_REQUEST, format!("invalid request: {e}")))?;

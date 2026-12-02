@@ -23,6 +23,7 @@ swiftc -O -swift-version 5 \
   -target "${arch}-apple-macos13.0" \
   "${component_root}/Sources/AppDelegate.swift" \
   "${component_root}/Sources/Clodex.swift" \
+  "${component_root}/Sources/LiveboardCopyHUD.swift" \
   "${component_root}/Sources/SystemIntegration.swift" \
   "${component_root}/Sources/main.swift" \
   -o "${binary}"

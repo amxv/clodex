@@ -1,6 +1,7 @@
 //! Login preferences shared with the macOS menu bar app (`login.json` in the
-//! config directory): the folder the menu's Start uses, and whether the menu
-//! bar app starts clodex when it launches at login (off by default).
+//! config directory): the folder the menu's Start uses, whether the menu
+//! bar app starts clodex when it launches at login (off by default), and
+//! whether clodex updates itself (on by default).
 
 use std::path::{Path, PathBuf};
 
@@ -9,13 +10,30 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::{Paths, write_private_file};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginPreferences {
     /// Folder the menu bar's Start uses (default: home).
     pub start_folder: Option<String>,
     /// Start clodex when the menu bar app launches at login.
     #[serde(default)]
     pub launch_tunnel_at_login: bool,
+    /// Check for and install new releases once a day (see `update`).
+    #[serde(default = "default_true")]
+    pub automatic_updates: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for LoginPreferences {
+    fn default() -> Self {
+        Self {
+            start_folder: None,
+            launch_tunnel_at_login: false,
+            automatic_updates: true,
+        }
+    }
 }
 
 fn file(paths: &Paths) -> PathBuf {
@@ -49,6 +67,13 @@ fn canonical_dir(path: &Path) -> Result<String> {
 pub fn set_folder(paths: &Paths, folder: &Path) -> Result<LoginPreferences> {
     let mut prefs = load(paths)?;
     prefs.start_folder = Some(canonical_dir(folder)?);
+    save(paths, &prefs)?;
+    Ok(prefs)
+}
+
+pub fn set_automatic_updates(paths: &Paths, enabled: bool) -> Result<LoginPreferences> {
+    let mut prefs = load(paths)?;
+    prefs.automatic_updates = enabled;
     save(paths, &prefs)?;
     Ok(prefs)
 }
@@ -90,5 +115,32 @@ mod tests {
         let off = set_enabled(&paths, false, None).unwrap();
         assert!(!off.launch_tunnel_at_login);
         assert_eq!(load(&paths).unwrap(), off);
+    }
+
+    #[test]
+    fn automatic_updates_default_on_and_opt_out_sticks() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        assert!(load(&paths).unwrap().automatic_updates);
+        // A login.json written before automatic updates existed.
+        paths.ensure().unwrap();
+        std::fs::write(
+            paths.config_dir.join("login.json"),
+            r#"{"start_folder":null,"launch_tunnel_at_login":true}"#,
+        )
+        .unwrap();
+        assert!(load(&paths).unwrap().automatic_updates);
+        assert!(
+            !set_automatic_updates(&paths, false)
+                .unwrap()
+                .automatic_updates
+        );
+        let prefs = set_enabled(&paths, false, None).unwrap();
+        assert!(!prefs.automatic_updates, "other settings keep the opt-out");
+        assert!(
+            set_automatic_updates(&paths, true)
+                .unwrap()
+                .automatic_updates
+        );
     }
 }

@@ -20,6 +20,41 @@ use crate::paths::{Paths, write_private_file};
 
 /// Must match `RELAY_PROTOCOL` in `relay/relay.js`.
 pub const RELAY_PROTOCOL: u32 = 1;
+/// The oldest relay link protocol this clodex still speaks. A deployed relay
+/// only changes when the user runs `clodex setup` (it needs their Cloudflare
+/// token), while clodex itself updates automatically, so a new release must
+/// keep working with relays that older releases deployed. Raise this only
+/// when that is impossible: automatic updates then hold back a release whose
+/// range excludes the deployed relay and tell the user to run `clodex setup`.
+pub const MIN_RELAY_PROTOCOL: u32 = 1;
+
+pub fn speaks_relay_protocol(protocol: u32) -> bool {
+    (MIN_RELAY_PROTOCOL..=RELAY_PROTOCOL).contains(&protocol)
+}
+
+/// What to tell the user about a deployed relay, if anything: `Err` when
+/// this clodex cannot use it at all, `Ok(Some)` when it works but was
+/// deployed from different relay code.
+pub fn relay_notice(
+    status: &RelayStatus,
+    protocols: std::ops::RangeInclusive<u32>,
+    local_build: &str,
+) -> std::result::Result<Option<String>, String> {
+    if !protocols.contains(&status.relay_protocol) {
+        return Err(format!(
+            "Your relay speaks link protocol {}, but this clodex needs {}..={}. Run `clodex setup` to update the relay; until then claude.ai is told clodex is off.",
+            status.relay_protocol,
+            protocols.start(),
+            protocols.end()
+        ));
+    }
+    if !status.relay_build.is_empty() && status.relay_build != local_build {
+        return Ok(Some(
+            "Your relay was deployed by a different clodex version. It keeps working; run `clodex setup` when convenient to update it.".to_owned(),
+        ));
+    }
+    Ok(None)
+}
 
 /// The Worker modules, uploaded as-is (plain JavaScript, no bundling).
 pub const SOURCES: &[(&str, &str)] = &[
@@ -218,6 +253,33 @@ mod tests {
         }
         assert!(main.contains("export { Relay }"));
         assert_eq!(build_id().len(), 16);
+    }
+
+    #[test]
+    fn relay_notices() {
+        let status = |protocol, build: &str| RelayStatus {
+            relay_protocol: protocol,
+            relay_build: build.to_owned(),
+            connected: false,
+            connections: 0,
+            snapshot_version: None,
+        };
+        assert_eq!(relay_notice(&status(1, "abc"), 1..=1, "abc"), Ok(None));
+        // Builds that predate the build id say nothing.
+        assert_eq!(relay_notice(&status(1, ""), 1..=1, "abc"), Ok(None));
+        assert!(
+            relay_notice(&status(1, "old"), 1..=1, "abc")
+                .unwrap()
+                .unwrap()
+                .contains("clodex setup")
+        );
+        let err = relay_notice(&status(1, "old"), 2..=3, "abc").unwrap_err();
+        assert!(
+            err.contains("protocol 1") && err.contains("clodex setup"),
+            "{err}"
+        );
+        assert!(speaks_relay_protocol(RELAY_PROTOCOL));
+        assert!(!speaks_relay_protocol(RELAY_PROTOCOL + 1));
     }
 
     #[test]

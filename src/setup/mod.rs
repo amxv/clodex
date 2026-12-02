@@ -125,6 +125,8 @@ pub async fn run(paths: &Paths, opts: SetupOptions) -> Result<Config> {
         if created { "deployed" } else { "updated" }
     ));
     drop(cf);
+    // The relay now runs this version's code: a "run setup" notice is done.
+    let _ = crate::update::UpdateState::update(paths, |s| s.relay_notice = None);
 
     let api = DeviceApi::new(&relay_url, secret)?;
     let status = wait_until_online(&api).await?;
@@ -320,7 +322,7 @@ async fn setup_snapshot(paths: &Paths) -> Result<Value> {
     let home = crate::paths::home_dir().context("no home directory")?;
     let shell = crate::shell::Shell::detect().map_err(|e| e.to_string());
     let prefs = crate::prefs::PreferencesStore::new(paths.liveboard_preferences());
-    let engine = crate::tools::Engine::new(recorder, home, shell, paths.tasks_dir(), prefs);
+    let engine = crate::tools::Engine::new(recorder, home, shell, paths.tasks_dir(), prefs, None);
     McpServer::new(engine).snapshot().await
 }
 

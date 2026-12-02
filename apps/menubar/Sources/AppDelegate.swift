@@ -12,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var commandInFlight = false
     private var pollTimer: Timer?
     private var statusRefreshInFlight = false
+    private var updateTimer: Timer?
+    private var updateInFlight = false
+    /// Warnings shown under the status line (from `clodex status --json`).
+    private var noticeItems: [NSMenuItem] = []
 
     /// Status refresh cadence while the menu is closed and while it is open.
     private static let idlePollInterval: TimeInterval = 15
@@ -48,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var changeFolderItem = menuItem(
         "Change Start Folder…", action: #selector(changeStartFolder), symbol: "folder.badge.gearshape"
     )
+    private lazy var portItem = menuItem(
+        "Change Liveboard Port…", action: #selector(changeLiveboardPort), symbol: "network"
+    )
     private lazy var launchAtLoginItem = menuItem(
         "Launch Menu Bar at Login", action: #selector(toggleLaunchAtLogin), symbol: "menubar.rectangle"
     )
@@ -60,10 +67,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var pairItem = menuItem(
         "Connect claude.ai…", action: #selector(showPairingCode), symbol: "person.badge.key"
     )
-    private lazy var versionItem: NSMenuItem = {
-        let version = Bundle.main.object(forInfoDictionaryKey: "ClodexVersion") as? String ?? "unknown"
-        return infoItem("clodex v\(version)", symbol: "info.circle")
-    }()
+    private lazy var automaticUpdatesItem = menuItem(
+        "Automatic Updates (Daily)", action: #selector(toggleAutomaticUpdates), symbol: "arrow.triangle.2.circlepath"
+    )
+    private lazy var checkUpdatesItem = menuItem(
+        "Check for Updates…", action: #selector(checkForUpdates), symbol: "arrow.down.circle"
+    )
+    private static let appVersion =
+        Bundle.main.object(forInfoDictionaryKey: "ClodexVersion") as? String ?? "unknown"
+    private lazy var versionItem = infoItem("clodex v\(Self.appVersion)", symbol: "info.circle")
     private lazy var quitItem = menuItem("Quit Menu Bar", action: #selector(quit), symbol: "power")
 
     init(clodex: Clodex) {
@@ -89,17 +101,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(liveboardItem)
         menu.addItem(copyLiveboardItem)
         menu.addItem(.separator())
-        menu.addItem(pairItem)
-        menu.addItem(.separator())
         let configure = NSMenu(title: "Configure")
         configure.autoenablesItems = false
         configure.addItem(startFolderItem)
         configure.addItem(changeFolderItem)
+        configure.addItem(portItem)
         configure.addItem(.separator())
         configure.addItem(launchAtLoginItem)
         configure.addItem(launchTunnelAtLoginItem)
         configure.addItem(.separator())
+        configure.addItem(pairItem)
         configure.addItem(connectorItem)
+        configure.addItem(.separator())
+        configure.addItem(automaticUpdatesItem)
+        configure.addItem(checkUpdatesItem)
         configure.addItem(versionItem)
         let configureItem = NSMenuItem(title: "Configure", action: nil, keyEquivalent: "")
         setSymbol("gearshape", on: configureItem)
@@ -119,6 +134,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         schedulePolling(every: Self.idlePollInterval)
+        // While clodex is stopped nothing else checks for updates; a running
+        // clodex schedules its own. `--background` returns at once and only
+        // starts a detached update when one is due (at most daily).
+        let timer = Timer(timeInterval: 15 * 60, repeats: true) { [weak self] _ in
+            self?.runBackgroundUpdate()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        updateTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            self?.runBackgroundUpdate()
+        }
+    }
+
+    private func runBackgroundUpdate() {
+        guard preferences?.automatic_updates != false, !updateInFlight else { return }
+        clodex.runAsync(["update", "--background"]) { result in
+            if !result.succeeded { NSLog("clodex update --background: %@", result.output) }
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -198,6 +231,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         connectorItem.isEnabled = status.connectorURL != nil
         pairItem.isEnabled = status.configured
         statusLine.toolTip = status.running ? status.startDir.map { "Started in \(displayPath($0))" } : nil
+        for item in noticeItems { menu.removeItem(item) }
+        noticeItems = status.notices.map { notice in
+            let item = infoItem(notice, symbol: "exclamationmark.triangle")
+            item.toolTip = notice
+            return item
+        }
+        for (offset, item) in noticeItems.enumerated() {
+            menu.insertItem(item, at: menu.index(of: statusLine) + 1 + offset)
+        }
+        if !updateInFlight {
+            versionItem.title = status.availableVersion.map {
+                "clodex v\(Self.appVersion) (v\($0) available)"
+            } ?? "clodex v\(Self.appVersion)"
+        }
     }
 
     private func busy(_ title: String) {
@@ -216,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let unavailable = validStartFolder == nil ? " (Unavailable)" : ""
         startFolderItem.title = "Start Folder: \(displayPath(folder))\(unavailable)"
         launchTunnelAtLoginItem.state = preferences?.launch_tunnel_at_login == true ? .on : .off
+        automaticUpdatesItem.state = preferences?.automatic_updates != false ? .on : .off
     }
 
     private var configuredStartFolder: String {
@@ -309,7 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url, forType: .string)
-            self.copyLiveboardItem.title = "Copied (works once, within 2 minutes)"
+            self.copyLiveboardItem.title = "Copied Liveboard Link"
         }
     }
 
@@ -404,6 +452,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         refreshPreferences()
         launchAtLoginItem.state = launchAtLoginEnabled() ? .on : .off
+    }
+
+    @objc private func changeLiveboardPort() {
+        let current = clodex.run(["liveboard-port"]).trimmed
+        let alert = NSAlert()
+        alert.messageText = "Liveboard port"
+        alert.informativeText = "The Liveboard opens at http://127.0.0.1:<port>/ on this computer. A new port applies the next time clodex starts."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        field.stringValue = current
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let port = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let value = UInt16(port), value > 0 else {
+            showError("Invalid port", detail: "Enter a number from 1 to 65535.")
+            return
+        }
+        let result = clodex.run(["liveboard-port", String(value)])
+        if !result.succeeded {
+            showError("Could not change the Liveboard port", detail: result.trimmed)
+        }
+    }
+
+    @objc private func toggleAutomaticUpdates() {
+        let on = preferences?.automatic_updates != false
+        let result = clodex.run(["update", "--auto", on ? "off" : "on"])
+        if !result.succeeded {
+            showError("Could not change automatic updates", detail: result.trimmed)
+        }
+        refreshPreferences()
+        if !on { runBackgroundUpdate() }
+    }
+
+    @objc private func checkForUpdates() {
+        guard !updateInFlight else { return }
+        updateInFlight = true
+        checkUpdatesItem.isEnabled = false
+        versionItem.title = "Checking for updates…"
+        clodex.runAsync(["update", "--check", "--json"]) { [weak self] result in
+            guard let self else { return }
+            self.updateInFlight = false
+            self.checkUpdatesItem.isEnabled = true
+            self.apply(self.clodex.status())
+            guard result.succeeded, let data = result.output.data(using: .utf8),
+                  let check = try? JSONDecoder().decode(UpdateCheck.self, from: data)
+            else {
+                self.showError("Could not check for updates", detail: result.trimmed)
+                return
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            guard check.update_available else {
+                alert.messageText = "clodex v\(check.current_version) is up to date"
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
+                return
+            }
+            alert.messageText = "clodex v\(check.latest_version) is available"
+            alert.informativeText = self.status.running
+                ? "Update Now restarts clodex in the same folder with the same time left, if no command or tool call is running. Otherwise clodex updates itself once it has been idle for a while."
+                : "clodex stays stopped after the update."
+            alert.addButton(withTitle: "Update Now")
+            alert.addButton(withTitle: "Later")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            self.updateNow()
+        }
+    }
+
+    private func updateNow() {
+        updateInFlight = true
+        checkUpdatesItem.isEnabled = false
+        versionItem.title = "Updating clodex…"
+        // The update may start clodex again, so give it the same login
+        // environment as Start.
+        clodex.runAsync(["update"], loginEnvironment: true) { [weak self] result in
+            guard let self else { return }
+            self.updateInFlight = false
+            self.checkUpdatesItem.isEnabled = true
+            self.apply(self.clodex.status())
+            if !result.succeeded {
+                self.showError("Could not update clodex", detail: result.trimmed)
+            }
+            // A successful update replaces and reopens this app.
+        }
     }
 
     @objc private func quit() {

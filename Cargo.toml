@@ -31,6 +31,7 @@ rmcp = { version = "3.12", features = [
 ] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 schemars = "1.0"
+semver = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"

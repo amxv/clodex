@@ -71,6 +71,21 @@ impl Paths {
     pub fn tasks_dir(&self) -> PathBuf {
         self.state_dir.join("tasks")
     }
+    /// Automatic update state: last check, available release, last result.
+    pub fn update_state_file(&self) -> PathBuf {
+        self.state_dir.join("update.json")
+    }
+    /// Held by the one update that may run at a time.
+    pub fn update_lock(&self) -> PathBuf {
+        self.state_dir.join("update.lock")
+    }
+    pub fn update_log(&self) -> PathBuf {
+        self.state_dir.join("update.log")
+    }
+    /// Downloads and unpacked releases waiting to be installed.
+    pub fn update_dir(&self) -> PathBuf {
+        self.state_dir.join("update")
+    }
 
     pub fn ensure(&self) -> Result<()> {
         create_private_dir(&self.config_dir)?;

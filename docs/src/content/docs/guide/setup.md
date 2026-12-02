@@ -3,7 +3,7 @@ title: "Setup"
 description: "What clodex setup does, the one permission its Cloudflare token needs, re-running it, and moving from the older Tunnel setup."
 order: 2
 category: Guide
-summary: "How clodex setup deploys your relay, what the token needs, pairing codes, updates, and moving from 0.1.x."
+summary: "How clodex setup deploys your relay, what the token needs, pairing codes, automatic updates, and moving from 0.1.x."
 ---
 
 `clodex setup` connects claude.ai to your computer through a **relay**: a small Cloudflare Worker that runs in your own free Cloudflare account, on a `workers.dev` address. claude.ai talks to the relay. clodex opens a connection out to the relay when it starts, so nothing on your computer listens for connections from the internet.
@@ -49,11 +49,28 @@ or choose **Connect claude.ai** in the macOS menu bar. Pairing is needed again o
 
 claude.ai cannot edit a connector. To change its URL, remove it and add it again.
 
-## Re-running setup and upgrading clodex
+## Updates
+
+clodex updates itself. Once a day it looks for a new release on GitHub Releases (the same archive and `SHA256SUMS` the install scripts use), checks the download against `SHA256SUMS`, checks that the new binary runs and reports the expected version, and only then installs it, next to the old one, together with the menu bar app on macOS. It never installs an older version. If anything fails, the current install stays as it is, and the failure shows in `clodex status`, in the menu bar, and in `update.log` in the state folder (`clodex paths`).
+
+It never interrupts work:
+
+- **clodex stopped:** the update installs at any time (on macOS the menu bar app checks while clodex is off), and clodex stays stopped.
+- **clodex running:** it waits until clodex has been idle for 10 minutes: no tool call in progress, no command or background task still running, and nothing finished in those 10 minutes. Then it stops clodex, installs the update and starts it again in the same folder with the same time left (a 4-hour limit with 90 minutes left restarts with 90 minutes). claude.ai notices nothing: the relay keeps the connector connected during the few seconds clodex is off, and a tool call that arrives in that moment is told to try again.
+
+```bash
+clodex update             # install the latest release now (if clodex is busy, it says so and waits for you)
+clodex update --check     # only look
+clodex update --auto off  # turn automatic updates off (on again with --auto on)
+```
+
+On Windows, where a running `clodex.exe` cannot be overwritten, the old file is renamed aside and removed on a later update.
+
+### Updating the relay
+
+The relay in your Cloudflare account changes only when you run `clodex setup` (it needs your Cloudflare token, which clodex never keeps), so automatic updates must keep working with the relay you already have. New releases keep speaking the relay link protocols older releases deployed. If a release ever needs a newer relay, automatic updates hold it back, your connector keeps working on the current version, and `clodex status` and the menu bar tell you to run `clodex update` and then `clodex setup`. When the relay merely runs older code that still works, they suggest `clodex setup` when convenient.
 
 Run `clodex setup` again (with a new token) to update the relay to the version built into your clodex. It keeps the same Worker, URL and secret, and claude.ai stays connected. A running clodex reconnects by itself after the update.
-
-After upgrading clodex, `clodex start` tells you if the relay needs updating. Minor changes keep working with an older relay; `clodex setup` brings it up to date.
 
 ## Disconnecting claude.ai
 
@@ -74,4 +91,4 @@ clodex 0.1 used a Cloudflare Tunnel, Access and your own domain. The relay repla
 
 ## Ports
 
-clodex listens only on `127.0.0.1:47787`, for the Liveboard. Change it with `liveboard_port` in `config.toml`.
+clodex listens only on `127.0.0.1:47787`, for the Liveboard. Change it with `clodex liveboard-port PORT` (it applies the next time clodex starts).

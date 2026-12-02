@@ -23,43 +23,18 @@ fn client() -> reqwest::Client {
 
 struct Viewer {
     base: String,
-    cookie: String,
 }
 
 impl Viewer {
-    async fn sign_in(liveboard_port: u16, control_token: &str) -> Self {
+    /// The Liveboard needs no sign-in: the port is enough, from this computer.
+    async fn sign_in(liveboard_port: u16, _control_token: &str) -> Self {
         let base = format!("http://127.0.0.1:{liveboard_port}");
-        let code: Value = client()
-            .post(format!("{base}/control/login-code"))
-            .bearer_auth(control_token)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let login = client()
-            .get(format!(
-                "{base}/login?code={}",
-                code["code"].as_str().unwrap()
-            ))
-            .send()
-            .await
-            .unwrap();
-        let cookie = login.headers()["set-cookie"]
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .to_owned();
-        Self { base, cookie }
+        Self { base }
     }
 
     async fn get(&self, path: &str) -> Value {
         let r = client()
             .get(format!("{}{path}", self.base))
-            .header("cookie", &self.cookie)
             .send()
             .await
             .unwrap();
@@ -107,6 +82,8 @@ async fn two_chats_stream_live_to_the_liveboard() {
             start_dir: home.path().to_path_buf(),
             ttl: None,
             relay_url: None,
+            automatic_updates: false,
+            copy_liveboard_links: false,
         },
     )
     .await
@@ -121,7 +98,6 @@ async fn two_chats_stream_live_to_the_liveboard() {
             "{}/api/events?output_agent_ids={a}&diffs=full",
             viewer.base
         ))
-        .header("cookie", &viewer.cookie)
         .send()
         .await
         .unwrap();
@@ -224,24 +200,23 @@ async fn two_chats_stream_live_to_the_liveboard() {
     let c = client();
     let plain = c
         .patch(format!("{}/preferences", viewer.base))
-        .header("cookie", &viewer.cookie)
         .header("content-type", "text/plain")
         .body(r#"{"theme":"dark"}"#)
         .send()
         .await
         .unwrap();
     assert_eq!(plain.status(), 415);
-    let anonymous = c
+    let cross_site = c
         .patch(format!("{}/preferences", viewer.base))
         .header("content-type", "application/json")
+        .header("origin", "https://evil.example")
         .body(r#"{"theme":"dark"}"#)
         .send()
         .await
         .unwrap();
-    assert_eq!(anonymous.status(), 401);
+    assert_eq!(cross_site.status(), 403);
     let ok = c
         .patch(format!("{}/preferences", viewer.base))
-        .header("cookie", &viewer.cookie)
         .header("content-type", "application/json")
         .body(r#"{"theme":"dark","max_visible_agents":2}"#)
         .send()

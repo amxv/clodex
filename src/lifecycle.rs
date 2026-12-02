@@ -149,7 +149,7 @@ pub async fn start(
 }
 
 /// True when no runtime holds `daemon.lock`.
-fn lock_is_free(paths: &Paths) -> bool {
+pub fn lock_is_free(paths: &Paths) -> bool {
     use fs2::FileExt;
     let Ok(file) = std::fs::OpenOptions::new()
         .create(true)
@@ -178,12 +178,14 @@ fn print_started(rt: &RuntimeFile, config: &Config) {
         None => println!("  stops:         when you run `clodex stop`"),
     }
     println!(
-        "  watch:         clodex watch   (Liveboard on http://127.0.0.1:{})",
+        "  watch:         clodex watch   (Liveboard at http://127.0.0.1:{}/)",
         rt.liveboard_port
     );
 }
 
-fn detach(cmd: &mut std::process::Command) {
+/// Run `cmd` in its own session (Unix) or detached process group (Windows),
+/// so it outlives the terminal or process that started it.
+pub fn detach(cmd: &mut std::process::Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -248,11 +250,26 @@ pub async fn status(paths: &Paths, json: bool) -> Result<()> {
         Some(rt) => Some(control_get(rt, "/control/status").await?),
         None => None,
     };
+    let live_relay_notice = state
+        .as_ref()
+        .and_then(|s| s["relay"]["relay_notice"].as_str())
+        .map(str::to_owned);
+    let automatic = crate::autostart::load(paths)
+        .map(|p| p.automatic_updates)
+        .unwrap_or(true);
+    let update = crate::update::summary(
+        &crate::update::UpdateState::load(paths),
+        automatic,
+        live_relay_notice,
+        &paths.update_log(),
+    );
     if json {
         let out = serde_json::json!({
             "running": rt.is_some(),
             "connector_url": config.as_ref().map(Config::mcp_url),
             "state": state,
+            "update": update,
+            "notices": update.notices,
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
@@ -263,6 +280,7 @@ pub async fn status(paths: &Paths, json: bool) -> Result<()> {
     }
     let (Some(rt), Some(state)) = (rt, state) else {
         println!("status:        stopped");
+        print_update(&update);
         return Ok(());
     };
     let relay = &state["relay"];
@@ -303,7 +321,50 @@ pub async fn status(paths: &Paths, json: bool) -> Result<()> {
             );
         }
     }
-    println!("liveboard:     clodex watch");
+    println!(
+        "liveboard:     http://127.0.0.1:{}/ (clodex watch)",
+        rt.liveboard_port
+    );
+    print_update(&update);
+    Ok(())
+}
+
+fn print_update(update: &crate::update::Summary) {
+    let mode = if update.automatic {
+        "automatic"
+    } else {
+        "manual (`clodex update --auto on` to automate)"
+    };
+    println!(
+        "version:       v{} ({}; updates {mode})",
+        update.current_version, update.line
+    );
+    for notice in &update.notices {
+        println!("note:          {notice}");
+    }
+}
+
+/// `clodex liveboard-port [PORT]`: show or change the Liveboard's port.
+pub async fn liveboard_port(paths: &Paths, port: Option<u16>) -> Result<()> {
+    let mut config = Config::load(paths)?;
+    let Some(port) = port else {
+        println!("{}", config.liveboard_port);
+        return Ok(());
+    };
+    if port == 0 {
+        bail!("choose a port from 1 to 65535");
+    }
+    config.liveboard_port = port;
+    config.save(paths)?;
+    println!("The Liveboard will be at http://127.0.0.1:{port}/");
+    if let Some(rt) = running(paths).await?
+        && rt.liveboard_port != port
+    {
+        println!(
+            "clodex is running on port {} now; the new port applies the next time it starts.",
+            rt.liveboard_port
+        );
+    }
     Ok(())
 }
 
@@ -313,16 +374,13 @@ pub async fn watch(paths: &Paths, print_only: bool) -> Result<()> {
             "clodex is not running. Start it with `clodex start`; past activity is in `clodex history`."
         );
     };
-    let code = control_post(&rt, "/control/login-code").await?;
-    let code = code["code"].as_str().context("no login code")?;
-    let url = format!("http://127.0.0.1:{}/login?code={code}", rt.liveboard_port);
+    let url = format!("http://127.0.0.1:{}/", rt.liveboard_port);
     if print_only {
         println!("{url}");
-        eprintln!("clodex: this link works once, within 2 minutes.");
         return Ok(());
     }
     if open_browser(&url).is_err() {
-        println!("Open this link (works once, within 2 minutes):\n{url}");
+        println!("Open the Liveboard at {url}");
     } else {
         println!("Opened the Liveboard in your browser.");
     }

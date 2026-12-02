@@ -1,22 +1,30 @@
 //! Loopback-only Liveboard and control API (never reachable through the relay:
 //! the relay link only carries MCP requests to the in-process MCP server).
 //!
-//! - Browser routes need a session cookie obtained from a one-time login code
-//!   (`clodex watch` asks for one with the control token). The session secret
-//!   lives only in memory, so it dies with the runtime.
-//! - `/control/*` needs the per-run control token from `runtime.json` (0600).
-//! - Every request must name the loopback host in `Host`, which blocks DNS
-//!   rebinding from web pages.
+//! The Liveboard needs no sign-in: `http://127.0.0.1:<port>/` opens it. It
+//! shows full command output and file contents, so it must stay readable only
+//! from this computer, and never by a web page open in the user's browser:
+//!
+//! - It listens on loopback only (127.0.0.1).
+//! - Every request must name this listener in `Host` (`127.0.0.1:<port>` or
+//!   `localhost:<port>`), which defeats DNS rebinding: a page on
+//!   `evil.example` that resolves to 127.0.0.1 still sends its own name.
+//! - A request with an `Origin` must come from the Liveboard's own origin,
+//!   and one with `Sec-Fetch-Site` must be same-origin or typed by the user
+//!   (`none`). Browsers set both on cross-origin fetches and form posts, so a
+//!   page elsewhere (including another port on 127.0.0.1, which counts as
+//!   same-site) can neither call the API nor read it. No CORS headers are
+//!   ever sent, and responses forbid framing.
+//! - `/control/*` (stop, status, update) also needs the per-run control token
+//!   from `runtime.json` (0600).
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::json;
@@ -25,7 +33,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::duration::now_ms;
 use crate::observer;
-use crate::recorder::new_secret;
 use crate::relay::link::LinkStatus;
 use crate::tools::Engine;
 
@@ -33,8 +40,6 @@ use crate::tools::Engine;
 mod assets {
     include!(concat!(env!("OUT_DIR"), "/liveboard_assets.rs"));
 }
-
-const LOGIN_CODE_TTL: Duration = Duration::from_secs(120);
 
 pub struct LiveboardState {
     pub engine: Arc<Engine>,
@@ -44,8 +49,6 @@ pub struct LiveboardState {
     pub link: watch::Receiver<LinkStatus>,
     pub shutdown: CancellationToken,
     pub stop_reason: Arc<Mutex<Option<String>>>,
-    session_secret: String,
-    login_codes: Mutex<HashMap<String, Instant>>,
 }
 
 impl LiveboardState {
@@ -66,13 +69,7 @@ impl LiveboardState {
             link,
             shutdown,
             stop_reason,
-            session_secret: new_secret(),
-            login_codes: Mutex::new(HashMap::new()),
         })
-    }
-
-    fn cookie_name(&self) -> String {
-        format!("clodex_lb_{}", self.port)
     }
 
     pub fn state_json(&self) -> serde_json::Value {
@@ -87,36 +84,9 @@ impl LiveboardState {
         state["now"] = json!(now_ms());
         state["relay"] = serde_json::to_value(&*self.link.borrow()).unwrap_or_default();
         state["background_tasks"] = json!(tasks);
+        state["activity"] =
+            serde_json::to_value(self.engine.activity_snapshot()).unwrap_or_default();
         state
-    }
-
-    fn issue_login_code(&self) -> String {
-        let code = new_secret();
-        let mut codes = self.login_codes.lock().unwrap_or_else(|p| p.into_inner());
-        codes.retain(|_, issued| issued.elapsed() < LOGIN_CODE_TTL);
-        codes.insert(code.clone(), Instant::now());
-        code
-    }
-
-    fn redeem_login_code(&self, code: &str) -> bool {
-        let mut codes = self.login_codes.lock().unwrap_or_else(|p| p.into_inner());
-        match codes.remove(code) {
-            Some(issued) => issued.elapsed() < LOGIN_CODE_TTL,
-            None => false,
-        }
-    }
-
-    pub fn has_session(&self, headers: &HeaderMap) -> bool {
-        let name = self.cookie_name();
-        headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(';'))
-            .filter_map(|pair| pair.trim().split_once('='))
-            .any(|(k, v)| {
-                k == name && constant_time_eq(v.as_bytes(), self.session_secret.as_bytes())
-            })
     }
 
     fn has_control_token(&self, headers: &HeaderMap) -> bool {
@@ -138,7 +108,6 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 pub fn build_liveboard_app(state: Arc<LiveboardState>) -> Router {
     Router::new()
         .route("/", get(index))
-        .route("/login", get(login))
         .route("/assets/{*path}", get(asset))
         .route("/healthz", get(healthz))
         .route("/api/status", get(observer::status))
@@ -165,12 +134,32 @@ pub fn build_liveboard_app(state: Arc<LiveboardState>) -> Router {
         )
         .route("/control/status", get(control_status))
         .route("/control/stop", post(control_stop))
-        .route("/control/login-code", post(control_login_code))
+        .route("/control/update-stop", post(control_update_stop))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             loopback_host_only,
         ))
         .with_state(state)
+}
+
+/// The browser-facing checks described at the top of this module.
+pub fn same_origin_only(headers: &HeaderMap, host: &str, port: u16) -> Result<(), &'static str> {
+    let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    if !allowed.iter().any(|a| a == host) {
+        return Err("unexpected Host");
+    }
+    if let Some(origin) = headers.get(header::ORIGIN)
+        && origin.to_str().ok() != Some(format!("http://{host}").as_str())
+    {
+        return Err("cross-origin request refused");
+    }
+    if let Some(site) = headers.get("sec-fetch-site") {
+        let site = site.to_str().unwrap_or("");
+        if site != "same-origin" && site != "none" {
+            return Err("cross-site request refused");
+        }
+    }
+    Ok(())
 }
 
 async fn loopback_host_only(
@@ -183,13 +172,8 @@ async fn loopback_host_only(
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let allowed = [
-        format!("127.0.0.1:{}", state.port),
-        format!("localhost:{}", state.port),
-        format!("[::1]:{}", state.port),
-    ];
-    if !allowed.iter().any(|a| a == host) {
-        return (StatusCode::FORBIDDEN, "clodex: unexpected Host\n").into_response();
+    if let Err(reason) = same_origin_only(request.headers(), host, state.port) {
+        return (StatusCode::FORBIDDEN, format!("clodex: {reason}\n")).into_response();
     }
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
@@ -228,14 +212,7 @@ async fn asset(Path(path): Path<String>) -> Response {
     }
 }
 
-async fn index(State(state): State<Arc<LiveboardState>>, headers: HeaderMap) -> Response {
-    if !state.has_session(&headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Html("<!doctype html><title>clodex Liveboard</title><body style=\"font-family:system-ui;padding:2rem\"><h1>clodex Liveboard</h1><p>Open the Liveboard with <code>clodex watch</code>.</p></body>"),
-        )
-            .into_response();
-    }
+async fn index() -> Response {
     match find_asset("index.html") {
         Some((mime, body)) => (
             [
@@ -247,31 +224,6 @@ async fn index(State(state): State<Arc<LiveboardState>>, headers: HeaderMap) -> 
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
-}
-
-#[derive(Deserialize)]
-struct LoginQuery {
-    code: String,
-}
-
-async fn login(State(state): State<Arc<LiveboardState>>, Query(q): Query<LoginQuery>) -> Response {
-    if !state.redeem_login_code(&q.code) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            "clodex: this Liveboard link expired or was already used; run `clodex watch` again\n",
-        )
-            .into_response();
-    }
-    let cookie = format!(
-        "{}={}; HttpOnly; SameSite=Strict; Path=/",
-        state.cookie_name(),
-        state.session_secret
-    );
-    let mut response = Redirect::to("/").into_response();
-    if let Ok(value) = HeaderValue::from_str(&cookie) {
-        response.headers_mut().insert(header::SET_COOKIE, value);
-    }
-    response
 }
 
 async fn healthz(State(state): State<Arc<LiveboardState>>) -> Response {
@@ -306,13 +258,44 @@ async fn control_stop(State(state): State<Arc<LiveboardState>>, headers: HeaderM
     axum::Json(json!({"stopping": true})).into_response()
 }
 
-async fn control_login_code(
+#[derive(Deserialize)]
+struct UpdateStop {
+    /// Stop only after this long with no tool call or command.
+    min_idle_ms: i64,
+    /// The version being installed, for the stop reason.
+    version: String,
+}
+
+/// Stop for an update, but only if clodex is idle: checked and closed
+/// atomically, so a tool call arriving now is told to retry instead of being
+/// cut off.
+async fn control_update_stop(
     State(state): State<Arc<LiveboardState>>,
     headers: HeaderMap,
+    axum::Json(request): axum::Json<UpdateStop>,
 ) -> Response {
     if !state.has_control_token(&headers) {
         return unauthorized();
     }
-    let code = state.issue_login_code();
-    axum::Json(json!({ "code": code })).into_response()
+    let engine = &state.engine;
+    let closed = engine
+        .activity
+        .close_if_idle(now_ms(), request.min_idle_ms, || {
+            engine.tasks.running_count()
+        });
+    if let Err(reason) = closed {
+        return axum::Json(json!({"stopping": false, "reason": reason})).into_response();
+    }
+    {
+        let mut reason = state.stop_reason.lock().unwrap_or_else(|p| p.into_inner());
+        reason.get_or_insert_with(|| {
+            format!(
+                "restarting to install clodex v{}",
+                request.version.chars().take(40).collect::<String>()
+            )
+        });
+    }
+    tracing::info!(version = %request.version, "stopping to install an update");
+    state.shutdown.cancel();
+    axum::Json(json!({"stopping": true})).into_response()
 }

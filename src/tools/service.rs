@@ -81,14 +81,45 @@ impl ClodexTools {
         }
     }
 
-    /// Attach pending background-task notices for this conversation.
+    /// Attach pending background-task notices and context for this conversation.
     fn respond(&self, conversation: &str, out: ToolOutput) -> CallToolResult {
         let mut content = vec![ContentBlock::text(cap_result(out.text))];
         self.attach_notices(conversation, &mut content);
+        self.attach_context(conversation, !out.is_error, &mut content);
         if out.is_error {
             CallToolResult::error(content)
         } else {
             CallToolResult::success(content)
+        }
+    }
+
+    /// The user's CLAUDE.md and skills on a conversation's first call, and
+    /// what a project folder holds the first time it works there (see
+    /// `crate::context`). A new conversation also gets its Liveboard link
+    /// copied for the user.
+    fn attach_context(&self, conversation: &str, succeeded: bool, content: &mut Vec<ContentBlock>) {
+        let engine = &self.engine;
+        let Some(context) = &engine.context else {
+            return;
+        };
+        if context.first_call(conversation)
+            && let Some(hook) = engine.on_first_call.get()
+        {
+            hook(conversation);
+        }
+        let mut parts = Vec::new();
+        if let Some(global) = context.global(conversation) {
+            parts.push(global);
+        }
+        if succeeded && let Some(project) = context.project(conversation, &engine.cwd(conversation))
+        {
+            parts.push(project);
+        }
+        if !parts.is_empty() {
+            content.push(ContentBlock::text(format!(
+                "<system-reminder>\nContext from the user's computer (sent once, not part of the tool result):\n\n{}\n</system-reminder>",
+                parts.join("\n\n")
+            )));
         }
     }
 
@@ -183,6 +214,7 @@ impl ClodexTools {
             ReadOutput::Image { mime, base64 } => {
                 let mut content = vec![ContentBlock::image(base64, mime)];
                 self.attach_notices(&conversation, &mut content);
+                self.attach_context(&conversation, true, &mut content);
                 CallToolResult::success(content)
             }
         }

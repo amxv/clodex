@@ -10,6 +10,8 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
+use crate::activity::Activity;
+use crate::duration::now_ms;
 use crate::events::Status;
 use crate::recorder::InvocationHandle;
 use crate::shell::{kill_tree, terminate_tree};
@@ -124,9 +126,28 @@ impl Job {
 #[derive(Default)]
 pub struct TaskRegistry {
     jobs: Mutex<HashMap<String, Arc<Job>>>,
+    /// Told when a command ends, so an update waits for a quiet runtime.
+    activity: Arc<Activity>,
 }
 
 impl TaskRegistry {
+    pub fn new(activity: Arc<Activity>) -> Self {
+        Self {
+            jobs: Mutex::default(),
+            activity,
+        }
+    }
+
+    /// Commands still running, foreground or background.
+    pub fn running_count(&self) -> usize {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .filter(|j| j.is_running())
+            .count()
+    }
+
     pub fn get(&self, id: &str) -> Option<Arc<Job>> {
         self.jobs
             .lock()
@@ -224,6 +245,7 @@ pub async fn spawn_job(
         killed: std::sync::atomic::AtomicBool::new(false),
     });
     registry.insert(job.clone());
+    let activity = registry.activity.clone();
 
     let (eof_tx, mut eof_rx) = watch::channel(false);
     let reader_job = job.clone();
@@ -290,6 +312,9 @@ pub async fn spawn_job(
             on_background_end(&waiter_job, end);
             let _ = tokio::fs::remove_file(&waiter_job.cwd_file).await;
         }
+        // Record the end before the job stops counting as running, so an
+        // update never sees a gap with neither.
+        activity.touch(now_ms());
         let _ = waiter_job.end_tx.send(Some(end));
     });
     Ok(job)

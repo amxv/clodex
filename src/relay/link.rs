@@ -23,7 +23,10 @@ use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};
 use tokio_util::sync::CancellationToken;
 
 use super::frame::{self, CallId, Inbound};
-use super::{DeviceApi, RELAY_PROTOCOL, build_id, connect_url, require_secret};
+use super::{
+    DeviceApi, MIN_RELAY_PROTOCOL, RELAY_PROTOCOL, build_id, connect_url, relay_notice,
+    require_secret, speaks_relay_protocol,
+};
 use crate::mcp::McpServer;
 use crate::paths::Paths;
 
@@ -47,6 +50,9 @@ pub struct LinkStatus {
     pub state: LinkState,
     pub detail: String,
     pub reconnects: u32,
+    /// Set when the deployed relay should be updated with `clodex setup`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_notice: Option<String>,
 }
 
 impl LinkStatus {
@@ -55,6 +61,7 @@ impl LinkStatus {
             state,
             detail: detail.into(),
             reconnects: 0,
+            relay_notice: None,
         }
     }
 }
@@ -87,8 +94,18 @@ pub fn supervise(spec: LinkSpec, cancel: CancellationToken) -> watch::Receiver<L
         let mut reconnects = 0u32;
         let mut backoff = Duration::from_secs(1);
         let mut snapshot_sent = false;
+        let mut notice = None;
         loop {
-            let ended = run_once(&spec, &cancel, &tx, reconnects, &mut snapshot_sent).await;
+            let ended = run_once(
+                &spec,
+                &cancel,
+                &tx,
+                reconnects,
+                &mut snapshot_sent,
+                &mut notice,
+            )
+            .await;
+            let mut setup_needed = None;
             let (detail, wait) = match ended {
                 Ended::Cancelled => break,
                 Ended::Dropped(detail) => {
@@ -100,7 +117,10 @@ pub fn supervise(spec: LinkSpec, cancel: CancellationToken) -> watch::Receiver<L
                     backoff = (backoff * 2).min(MAX_BACKOFF);
                     (detail, wait)
                 }
-                Ended::NeedsSetup(detail) => (detail, SETUP_BACKOFF),
+                Ended::NeedsSetup(detail) => {
+                    setup_needed = Some(detail.clone());
+                    (detail, SETUP_BACKOFF)
+                }
             };
             tracing::warn!(%detail, retry_secs = wait.as_secs(), "relay link down");
             reconnects += 1;
@@ -108,6 +128,7 @@ pub fn supervise(spec: LinkSpec, cancel: CancellationToken) -> watch::Receiver<L
                 state: LinkState::Reconnecting,
                 detail,
                 reconnects,
+                relay_notice: setup_needed.or_else(|| notice.clone()),
             });
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
@@ -118,6 +139,7 @@ pub fn supervise(spec: LinkSpec, cancel: CancellationToken) -> watch::Receiver<L
             state: LinkState::Stopped,
             detail: "stopped".into(),
             reconnects,
+            relay_notice: None,
         });
     });
     rx
@@ -129,6 +151,7 @@ async fn run_once(
     tx: &watch::Sender<LinkStatus>,
     reconnects: u32,
     snapshot_sent: &mut bool,
+    notice: &mut Option<String>,
 ) -> Ended {
     // The secret is read on every attempt, so re-running setup takes effect
     // without restarting clodex.
@@ -138,7 +161,10 @@ async fn run_once(
     };
     if !*snapshot_sent {
         match prepare(spec, &secret).await {
-            Ok(()) => *snapshot_sent = true,
+            Ok(found) => {
+                *snapshot_sent = true;
+                *notice = found;
+            }
             Err(Prepare::NeedsSetup(detail)) => return Ended::NeedsSetup(detail),
             Err(Prepare::Failed(detail)) => return Ended::Failed(detail),
         }
@@ -161,6 +187,7 @@ async fn run_once(
         state: LinkState::Connected,
         detail: "connected to the relay".into(),
         reconnects,
+        relay_notice: notice.clone(),
     });
     serve(spec, socket, cancel).await
 }
@@ -171,8 +198,9 @@ enum Prepare {
 }
 
 /// Check the relay speaks this link protocol, then upload the snapshot it
-/// serves while clodex is off.
-async fn prepare(spec: &LinkSpec, secret: &str) -> std::result::Result<(), Prepare> {
+/// serves while clodex is off. Returns a notice when the relay works but
+/// should be updated with `clodex setup`.
+async fn prepare(spec: &LinkSpec, secret: &str) -> std::result::Result<Option<String>, Prepare> {
     let api = DeviceApi::new(&spec.relay_url, secret.to_owned())
         .map_err(|e| Prepare::Failed(format!("{e:#}")))?;
     let status = api.status().await.map_err(|e| {
@@ -183,13 +211,9 @@ async fn prepare(spec: &LinkSpec, secret: &str) -> std::result::Result<(), Prepa
             Prepare::Failed(text)
         }
     })?;
-    if status.relay_protocol != RELAY_PROTOCOL {
-        return Err(Prepare::NeedsSetup(format!(
-            "the relay speaks link protocol {} but this clodex needs {RELAY_PROTOCOL}; run `clodex setup` to update it",
-            status.relay_protocol
-        )));
-    }
-    if status.relay_build != build_id() {
+    let notice = relay_notice(&status, MIN_RELAY_PROTOCOL..=RELAY_PROTOCOL, &build_id())
+        .map_err(Prepare::NeedsSetup)?;
+    if notice.is_some() {
         tracing::warn!(
             relay = %status.relay_build, local = %build_id(),
             "the relay was deployed by a different clodex version; `clodex setup` updates it"
@@ -203,7 +227,7 @@ async fn prepare(spec: &LinkSpec, secret: &str) -> std::result::Result<(), Prepa
     api.upload_snapshot(&snapshot)
         .await
         .map_err(|e| Prepare::Failed(format!("{e:#}")))?;
-    Ok(())
+    Ok(notice)
 }
 
 enum ConnectError {
@@ -335,9 +359,9 @@ pub async fn preflight(relay_url: &str, secret: String) -> Result<Option<String>
             return Ok(Some(format!("{e:#}; clodex will keep trying to connect")));
         }
     };
-    if status.relay_protocol != RELAY_PROTOCOL {
+    if !speaks_relay_protocol(status.relay_protocol) {
         bail!(
-            "the relay at {relay_url} is from a different clodex version (link protocol {}, need {RELAY_PROTOCOL}). Run `clodex setup` to update it.",
+            "the relay at {relay_url} is from a different clodex version (link protocol {}, need {MIN_RELAY_PROTOCOL}..={RELAY_PROTOCOL}). Run `clodex setup` to update it.",
             status.relay_protocol
         );
     }

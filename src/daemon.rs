@@ -32,6 +32,10 @@ pub struct ServeOptions {
     pub ttl: Option<Duration>,
     /// The relay to link to (its URL). Tests may run without one.
     pub relay_url: Option<String>,
+    /// Run the automatic update schedule (installed runtimes only).
+    pub automatic_updates: bool,
+    /// Copy a new conversation's focused Liveboard link to the clipboard.
+    pub copy_liveboard_links: bool,
 }
 
 /// Refuse anything but a loopback bind: the Liveboard is local only.
@@ -155,11 +159,36 @@ pub async fn start_runtime(paths: Paths, config: Config, options: ServeOptions) 
         tracing::warn!(error = %e, "Bash is unavailable");
     }
     let prefs = crate::prefs::PreferencesStore::new(paths.liveboard_preferences());
-    let engine = Engine::new(recorder, start_dir.clone(), shell, paths.tasks_dir(), prefs);
+    let context = crate::context::ContextProvider::new(
+        crate::context::claude_config_dir(),
+        Some(history.clone()),
+    );
+    let engine = Engine::new(
+        recorder,
+        start_dir.clone(),
+        shell,
+        paths.tasks_dir(),
+        prefs,
+        Some(context),
+    );
+    if options.copy_liveboard_links {
+        let port = config.liveboard_port;
+        let _ = engine.on_first_call.set(Box::new(move |agent: &str| {
+            crate::clipboard::copy_focused_link(agent, port);
+        }));
+    }
 
     let shutdown = CancellationToken::new();
     let stop_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let mcp = McpServer::new(engine.clone());
+    if options.automatic_updates {
+        crate::update::schedule::run_in_runtime(
+            paths.clone(),
+            engine.clone(),
+            runtime_id.clone(),
+            shutdown.child_token(),
+        );
+    }
     let link_rx = match options.relay_url {
         Some(relay_url) => crate::relay::link::supervise(
             LinkSpec {

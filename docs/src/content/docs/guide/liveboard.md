@@ -6,7 +6,11 @@ category: Guide
 summary: "Per-chat columns, live command output, highlighted diffs, aliases and focus views."
 ---
 
-`clodex watch` opens the Liveboard at `http://127.0.0.1:47787` with a one-time sign-in link (`--print` prints it instead). It is read-only and local: it never goes through the relay, and closing it does not stop clodex.
+While clodex runs, the Liveboard is at `http://127.0.0.1:47787/`: open it in any browser on this computer, bookmark it, or run `clodex watch` (`--print` prints the link instead). There is no sign-in. It is read-only and local: it never goes through the relay, only this computer can open it, web pages on other sites can neither read it nor call it (see [Security](/docs/reference/security)), and closing it does not stop clodex.
+
+Change the port with `clodex liveboard-port 6666` (or **Configure > Change Liveboard Port…** in the menu bar); it applies the next time clodex starts, and the Liveboard is then at `http://127.0.0.1:6666/`.
+
+When a new claude.ai chat makes its first tool call, clodex copies that chat's focused Liveboard link (`/?agent=k7m2`) to the clipboard, so you can paste it into a new tab or a split view. On macOS a small toast confirms it; on Linux it uses `wl-copy`, `xclip` or `xsel` if one is installed, and on Windows `clip`.
 
 Every claude.ai chat is an **Agent** with a 4-character ID derived from the chat's session key, and each Agent gets its own column:
 

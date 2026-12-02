@@ -107,6 +107,12 @@ impl History {
                 at INTEGER NOT NULL,
                 text TEXT NOT NULL,
                 PRIMARY KEY (seq, chunk)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS context_claims (
+                conversation TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                PRIMARY KEY (conversation, scope)
             ) WITHOUT ROWID;",
         )?;
         Ok(Self {
@@ -372,8 +378,22 @@ impl History {
     }
 
     /// Delete activity older than the cutoff. Returns invocations removed.
+    /// Record that `conversation` was given the context `scope` (CLAUDE.md,
+    /// skills, ...). True only the first time, across restarts.
+    pub fn claim_context(&self, conversation: &str, scope: &str, at: i64) -> Result<bool> {
+        let n = self.lock().execute(
+            "INSERT OR IGNORE INTO context_claims (conversation, scope, at) VALUES (?1, ?2, ?3)",
+            params![conversation, scope, at],
+        )?;
+        Ok(n == 1)
+    }
+
     pub fn prune(&self, older_than: i64) -> Result<usize> {
         let conn = self.lock();
+        conn.execute(
+            "DELETE FROM context_claims WHERE at < ?1",
+            params![older_than],
+        )?;
         conn.execute(
             "DELETE FROM output_chunks WHERE seq IN (SELECT seq FROM invocations WHERE started_at < ?1)",
             params![older_than],

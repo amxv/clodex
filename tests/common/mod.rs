@@ -75,6 +75,10 @@ impl TestEngine {
 }
 
 pub fn engine() -> TestEngine {
+    engine_with_context(None)
+}
+
+pub fn engine_with_context(context: Option<clodex::context::ContextProvider>) -> TestEngine {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("work");
     let tasks = dir.path().join("tasks");
@@ -85,7 +89,7 @@ pub fn engine() -> TestEngine {
     let recorder = Recorder::new("rt-test".into(), Some(history.clone()), Redactor::new());
     let shell = Shell::detect().map_err(|e| e.to_string());
     let prefs = clodex::prefs::PreferencesStore::new(dir.path().join("prefs.json"));
-    let engine = Engine::new(recorder, work.clone(), shell, tasks, prefs);
+    let engine = Engine::new(recorder, work.clone(), shell, tasks, prefs, context);
     TestEngine {
         engine,
         history,

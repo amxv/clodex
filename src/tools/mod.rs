@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
+use crate::activity::{Activity, ActivitySnapshot};
 use crate::recorder::Recorder;
 use crate::shell::Shell;
 use tasks::TaskRegistry;
@@ -45,6 +46,9 @@ struct Conversation {
     notices: Vec<String>,
 }
 
+/// See [`Engine::on_first_call`].
+pub type FirstCallHook = Box<dyn Fn(&str) + Send + Sync>;
+
 pub struct Engine {
     pub recorder: Recorder,
     /// Liveboard preferences (aliases); SetAgentAlias writes here.
@@ -53,6 +57,13 @@ pub struct Engine {
     pub shell: Result<Shell, String>,
     pub tasks_dir: PathBuf,
     pub tasks: TaskRegistry,
+    /// Tool calls and commands in progress, for automatic updates.
+    pub activity: Arc<Activity>,
+    /// CLAUDE.md and skills for each conversation (`None`: send none).
+    pub context: Option<crate::context::ContextProvider>,
+    /// Called once on each conversation's first tool call ever (the runtime
+    /// copies its focused Liveboard link). Needs `context` for the bookkeeping.
+    pub on_first_call: std::sync::OnceLock<FirstCallHook>,
     conversations: Mutex<HashMap<String, Conversation>>,
 }
 
@@ -63,14 +74,19 @@ impl Engine {
         shell: Result<Shell, String>,
         tasks_dir: PathBuf,
         prefs: crate::prefs::PreferencesStore,
+        context: Option<crate::context::ContextProvider>,
     ) -> Arc<Self> {
+        let activity = Arc::new(Activity::default());
         Arc::new(Self {
             recorder,
             prefs,
             start_dir,
             shell,
             tasks_dir,
-            tasks: TaskRegistry::default(),
+            tasks: TaskRegistry::new(activity.clone()),
+            activity,
+            context,
+            on_first_call: std::sync::OnceLock::new(),
             conversations: Mutex::new(HashMap::new()),
         })
     }
@@ -134,6 +150,10 @@ impl Engine {
         } else {
             self.cwd(conversation).join(expanded)
         }
+    }
+
+    pub fn activity_snapshot(&self) -> ActivitySnapshot {
+        self.activity.snapshot(self.tasks.running_count())
     }
 
     /// Stop every running command (used when clodex stops).

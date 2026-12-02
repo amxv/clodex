@@ -15,6 +15,7 @@ use rmcp::transport::streamable_http_server::{
 };
 use serde_json::{Value, json};
 
+use crate::activity::Activity;
 use crate::tools::Engine;
 use crate::tools::service::ClodexTools;
 
@@ -34,10 +35,39 @@ pub struct McpReply {
 #[derive(Clone)]
 pub struct McpServer {
     service: StreamableHttpService<ClodexTools, LocalSessionManager>,
+    activity: Arc<Activity>,
+}
+
+/// The JSON-RPC method and id of a request body, if it is one.
+fn rpc_method(headers: &BTreeMap<String, String>, body: &[u8]) -> (Option<String>, Value) {
+    let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let method = headers
+        .get("mcp-method")
+        .cloned()
+        .or_else(|| parsed["method"].as_str().map(str::to_owned));
+    (method, parsed["id"].clone())
+}
+
+/// The tool result for a call that arrives while clodex closes for an update.
+fn restarting_reply(id: Value) -> McpReply {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{"type": "text", "text": "clodex is restarting to install an update and did not run this call. Try it again in a few seconds."}],
+            "isError": true,
+        },
+    });
+    McpReply {
+        status: 200,
+        content_type: "application/json".into(),
+        body: body.to_string().into_bytes(),
+    }
 }
 
 impl McpServer {
     pub fn new(engine: Arc<Engine>) -> Self {
+        let activity = engine.activity.clone();
         // claude.ai speaks stateless MCP (protocol 2026-07-28): no session ids,
         // plain JSON responses. There is no listener, so the Host check that
         // guards against DNS rebinding does not apply.
@@ -51,12 +81,22 @@ impl McpServer {
             LocalSessionManager::default().into(),
             config,
         );
-        Self { service }
+        Self { service, activity }
     }
 
     /// Answer one POST /mcp request. Logs carry no token or body.
     pub async fn handle(&self, headers: &BTreeMap<String, String>, body: Vec<u8>) -> McpReply {
         let started = Instant::now();
+        let (method, id) = rpc_method(headers, &body);
+        // Only tool calls are work; discovery and tool lists are not.
+        let _call = if method.as_deref() == Some("tools/call") {
+            match self.activity.begin_call() {
+                Some(guard) => Some(guard),
+                None => return restarting_reply(id),
+            }
+        } else {
+            None
+        };
         let reply = match self.exchange(headers, body).await {
             Ok(reply) => reply,
             Err(error) => {

@@ -2,8 +2,11 @@
 //! Cloudflare account, with its own OAuth) -> an outbound WebSocket opened by
 //! clodex -> an in-process MCP server with Claude Code style tools.
 
+pub mod activity;
 pub mod autostart;
+pub mod clipboard;
 pub mod config;
+pub mod context;
 pub mod daemon;
 pub mod duration;
 pub mod editor;
@@ -26,3 +29,4 @@ pub mod runtime_file;
 pub mod setup;
 pub mod shell;
 pub mod tools;
+pub mod update;

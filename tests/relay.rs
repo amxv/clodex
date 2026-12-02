@@ -27,6 +27,8 @@ async fn start(home: &std::path::Path, relay: &FakeRelay) -> (Runtime, Paths) {
             start_dir: home.to_path_buf(),
             ttl: None,
             relay_url: Some(relay.url.clone()),
+            automatic_updates: false,
+            copy_liveboard_links: false,
         },
     )
     .await

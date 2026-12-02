@@ -23,13 +23,8 @@ fn client() -> reqwest::Client {
         .unwrap()
 }
 
-async fn get_json(c: &reqwest::Client, base: &str, cookie: &str, path: &str) -> Value {
-    let r = c
-        .get(format!("{base}{path}"))
-        .header("cookie", cookie)
-        .send()
-        .await
-        .unwrap();
+async fn get_json(c: &reqwest::Client, base: &str, path: &str) -> Value {
+    let r = c.get(format!("{base}{path}")).send().await.unwrap();
     assert_eq!(r.status(), 200, "{path}");
     r.json::<Value>().await.unwrap()
 }
@@ -39,6 +34,8 @@ fn options(dir: &std::path::Path, ttl: Option<Duration>) -> ServeOptions {
         start_dir: dir.to_path_buf(),
         ttl,
         relay_url: None,
+        automatic_updates: false,
+        copy_liveboard_links: false,
     }
 }
 
@@ -106,43 +103,17 @@ async fn history_survives_restarts_and_shows_in_the_liveboard() {
     assert_ne!(second.runtime_file.runtime_id, first_id);
     let rt = second.runtime_file.clone();
 
-    // Liveboard: sign in with a one-time code from the control API.
+    // Liveboard: open at the port, no sign-in.
     let base = format!("http://127.0.0.1:{}", rt.liveboard_port);
     let c = client();
-    let code: Value = c
-        .post(format!("{base}/control/login-code"))
-        .bearer_auth(&rt.control_token)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let code = code["code"].as_str().unwrap();
-    let login = c
-        .get(format!("{base}/login?code={code}"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(login.status(), 303);
-    let cookie = login.headers()["set-cookie"].to_str().unwrap();
-    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
-    let cookie = cookie.split(';').next().unwrap().to_owned();
-    let reused = c
-        .get(format!("{base}/login?code={code}"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(reused.status(), 401, "login codes are single-use");
 
     let agent = clodex::tools::label_for("v1.persist");
-    let status = get_json(&c, &base, &cookie, "/api/status").await;
+    let status = get_json(&c, &base, "/api/status").await;
     assert_eq!(status["runtime_id"], rt.runtime_id);
     assert_eq!(status["presentation_version"], 3);
     let page = get_json(
         &c,
         &base,
-        &cookie,
         &format!("/api/timeline?agent_id={agent}&limit=20&diffs=full"),
     )
     .await;
@@ -154,20 +125,15 @@ async fn history_survives_restarts_and_shows_in_the_liveboard() {
     assert_eq!(records[0]["changes"][0]["lines"][0]["text"], "persist me");
     assert_eq!(page["has_more"], false);
     let id = records[0]["presentation_id"].as_str().unwrap().to_owned();
-    let detail = get_json(&c, &base, &cookie, &format!("/api/timeline/{id}")).await;
+    let detail = get_json(&c, &base, &format!("/api/timeline/{id}")).await;
     assert_eq!(detail["record"]["presentation_id"], id);
     let inv = records[0]["primary_invocation_id"].as_i64().unwrap();
-    let audit = get_json(&c, &base, &cookie, &format!("/api/invocations/{inv}")).await;
+    let audit = get_json(&c, &base, &format!("/api/invocations/{inv}")).await;
     assert_eq!(audit["invocation"]["tool_name"], "Edit");
     assert_eq!(audit["invocation"]["agent_id"], agent);
-    let prefs = get_json(&c, &base, &cookie, "/preferences").await;
+    let prefs = get_json(&c, &base, "/preferences").await;
     assert_eq!(prefs["max_visible_agents"], 4);
-    let index = c
-        .get(format!("{base}/"))
-        .header("cookie", cookie.clone())
-        .send()
-        .await
-        .unwrap();
+    let index = c.get(format!("{base}/")).send().await.unwrap();
     assert_eq!(index.status(), 200);
     assert!(index.text().await.unwrap().contains("clodex Liveboard"));
 
@@ -178,7 +144,7 @@ async fn history_survives_restarts_and_shows_in_the_liveboard() {
 }
 
 #[tokio::test]
-async fn liveboard_and_control_reject_unauthenticated_requests() {
+async fn liveboard_is_same_origin_only_and_control_needs_the_token() {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(home.path());
     let config = test_config();
@@ -188,31 +154,51 @@ async fn liveboard_and_control_reject_unauthenticated_requests() {
     let rt = runtime.runtime_file.clone();
     let base = format!("http://127.0.0.1:{}", rt.liveboard_port);
     let c = client();
-    for path in [
-        "/",
-        "/api/status",
-        "/api/agents",
-        "/api/timeline",
-        "/api/events",
-        "/api/invocations/1/output",
-        "/preferences",
-    ] {
-        let r = c.get(format!("{base}{path}")).send().await.unwrap();
-        assert_eq!(r.status(), 401, "{path}");
-    }
-    let forged = c
+    // Opens at the port from this computer: no sign-in.
+    let r = c.get(format!("{base}/api/status")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let r = c
         .get(format!("{base}/api/status"))
-        .header("cookie", format!("clodex_lb_{}=guess", rt.liveboard_port))
+        .header("host", format!("localhost:{}", rt.liveboard_port))
+        .header("origin", format!("http://localhost:{}", rt.liveboard_port))
+        .header("sec-fetch-site", "same-origin")
         .send()
         .await
         .unwrap();
-    assert_eq!(forged.status(), 401);
-    let bad_code = c
-        .get(format!("{base}/login?code=guess"))
+    assert_eq!(r.status(), 200);
+    // A web page elsewhere cannot call or read it: not another site, not
+    // another port on this computer (same-site), not a rebound DNS name.
+    for (header, value) in [
+        ("origin", "https://evil.example".to_owned()),
+        ("origin", "http://127.0.0.1:3000".to_owned()),
+        ("origin", "null".to_owned()),
+        ("sec-fetch-site", "cross-site".to_owned()),
+        ("sec-fetch-site", "same-site".to_owned()),
+        ("host", "evil.example".to_owned()),
+        ("host", format!("evil.example:{}", rt.liveboard_port)),
+    ] {
+        for path in ["/", "/api/status", "/api/events", "/preferences"] {
+            let r = c
+                .get(format!("{base}{path}"))
+                .header(header, &value)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 403, "{path} with {header}: {value}");
+        }
+    }
+    let r = c
+        .patch(format!("{base}/preferences"))
+        .header("origin", "http://127.0.0.1:3000")
+        .header("content-type", "application/json")
+        .body("{}")
         .send()
         .await
         .unwrap();
-    assert_eq!(bad_code.status(), 401);
+    assert_eq!(r.status(), 403, "cross-origin writes are refused");
+    // There is no login route any more.
+    let r = c.get(format!("{base}/login?code=x")).send().await.unwrap();
+    assert_eq!(r.status(), 404);
     let stop = c.post(format!("{base}/control/stop")).send().await.unwrap();
     assert_eq!(stop.status(), 401);
     let stop = c

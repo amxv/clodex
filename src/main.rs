@@ -10,6 +10,7 @@ use clodex::duration::parse_duration;
 use clodex::history_cli::{self, HistoryArgs};
 use clodex::paths::Paths;
 use clodex::setup::{self, SetupOptions};
+use clodex::update::cli as update_cli;
 use clodex::{autostart, lifecycle, menubar, pairing};
 
 /// Give claude.ai Claude Code style tools (Bash, Read, Edit) on this computer.
@@ -68,10 +69,12 @@ enum Command {
     },
     /// Open the Liveboard (live commands, output and file changes) in a browser.
     Watch {
-        /// Print a one-time Liveboard link instead of opening a browser.
+        /// Print the Liveboard link instead of opening a browser.
         #[arg(long)]
         print: bool,
     },
+    /// Show or change the Liveboard's port (default 47787): the Liveboard is at http://127.0.0.1:<port>/.
+    LiveboardPort { port: Option<u16> },
     /// Show recorded activity (kept across restarts).
     History {
         /// How many entries to show.
@@ -94,10 +97,36 @@ enum Command {
         #[command(subcommand)]
         action: AutostartAction,
     },
+    /// Update clodex to the latest release, or turn automatic daily updates on or off.
+    #[command(
+        after_help = "Automatic updates are on by default: clodex checks once a day and installs a new release while it is stopped, or once it has been idle (no tool call or command) for 10 minutes, then starts again in the same folder with the same time left.\n\nExamples:\n  clodex update             install the latest release now\n  clodex update --check     only look for one\n  clodex update --auto off  turn automatic updates off"
+    )]
+    Update {
+        /// Only check for a newer release; install nothing.
+        #[arg(long, conflicts_with_all = ["auto", "background", "worker"])]
+        check: bool,
+        /// Turn automatic daily updates on or off.
+        #[arg(long, value_name = "on|off", value_parser = parse_on_off)]
+        auto: Option<bool>,
+        #[arg(long, requires = "check")]
+        json: bool,
+        /// Start a background update if one is due (the menu bar app's timer).
+        #[arg(long, hide = true)]
+        background: bool,
+        /// Run an automatic update attempt (started by `--background` or the runtime).
+        #[arg(long, hide = true)]
+        worker: bool,
+        /// The runtime that started this worker.
+        #[arg(long, hide = true, requires = "worker")]
+        runtime: Option<String>,
+    },
     /// Open the macOS menu bar app (Clodex.app, installed next to clodex).
     Menu,
     /// Show where clodex keeps its files.
     Paths,
+    /// Print the relay link protocols this binary speaks (used by updates).
+    #[command(name = "__relay-compat", hide = true)]
+    RelayCompat,
     /// Run the runtime in this process (used by `clodex start`).
     #[command(hide = true)]
     Serve {
@@ -202,6 +231,34 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Menu => menubar::open(),
+        Command::RelayCompat => {
+            println!(
+                "{}",
+                serde_json::to_string(&clodex::update::release::Compat::local())?
+            );
+            Ok(())
+        }
+        Command::Update {
+            check,
+            auto,
+            json,
+            background,
+            worker,
+            runtime,
+        } => {
+            update_cli::run(
+                &paths,
+                update_cli::Args {
+                    check,
+                    auto,
+                    json,
+                    background,
+                    worker,
+                    runtime,
+                },
+            )
+            .await
+        }
         Command::Start {
             dir,
             ttl,
@@ -227,6 +284,7 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Disconnect { yes } => pairing::disconnect(&paths, yes).await,
         Command::Status { json } => lifecycle::status(&paths, json).await,
         Command::Watch { print } => lifecycle::watch(&paths, print).await,
+        Command::LiveboardPort { port } => lifecycle::liveboard_port(&paths, port).await,
         Command::History {
             last,
             conversation,
@@ -248,6 +306,7 @@ async fn run(cli: Cli) -> Result<()> {
             println!("state:  {}", paths.state_dir.display());
             println!("history: {}", paths.history_db().display());
             println!("log:    {}", paths.daemon_log().display());
+            println!("updates: {}", paths.update_log().display());
             Ok(())
         }
         Command::Serve {
@@ -279,9 +338,19 @@ async fn serve_runtime(
             start_dir,
             ttl,
             relay_url: Some(relay_url),
+            automatic_updates: true,
+            copy_liveboard_links: true,
         },
     )
     .await
+}
+
+fn parse_on_off(text: &str) -> std::result::Result<bool, String> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "yes" | "1" => Ok(true),
+        "off" | "false" | "no" | "0" => Ok(false),
+        _ => Err("use on or off".into()),
+    }
 }
 
 /// The Cloudflare API token never travels on the command line. `None` means
