@@ -1,4 +1,5 @@
+@import "zuedocs/styles.css";
 @import "./landing/foundation.css";
+@import "./landing/hero.css";
 @import "./landing/sections.css";
-@import "./landing/final.css";
 @import "./landing/responsive.css";

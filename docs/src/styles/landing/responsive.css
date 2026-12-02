@@ -1,65 +1,29 @@
-@media (max-width: 900px) {
-  .z-section__head,.z-section__head--wide { grid-template-columns: 1fr; gap: 2rem; }
-  .menubar-flow,.setup-once { grid-template-columns: 1fr; }
-  .z-context__control { grid-template-columns: 1fr; }
-  .feature-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .feature-card:not(:nth-child(3n + 1)) { border-left: 0; }
-  .feature-card:nth-child(even) { border-left: 1px solid var(--z-line); }
-  .trust-note { grid-template-columns: 7rem 1fr; }
-  .trust-note .text-link { grid-column: 2; }
-  .mode-card { grid-template-columns: 4rem 1fr; }
+@media (max-width: 1000px) {
+  .cx-hero { grid-template-columns: minmax(0, 1fr); }
+  .cx-stage { min-height: 0; padding-bottom: 1rem; }
+  .cx-board { position: relative; top: auto; width: min(100%, 26rem); margin: -2rem 0 0 auto; transform: none; }
+  .cx-path { grid-template-columns: minmax(0, 1fr); }
+  .cx-link { height: 2.75rem; }
+  .cx-link::before { inset: 0.3rem auto 0.3rem 50%; border-top: 0; border-left: 1.5px dashed var(--cx-border-strong); }
+  .cx-tools,
+  .cx-docs__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cx-split { grid-template-columns: minmax(0, 1fr); }
+  .cx-trust { grid-template-columns: minmax(0, 1fr); }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 680px) {
+  .cx-shell,
   body:has(.clodex-home) .site-header__inner,
-  body:has(.clodex-home) .site-footer > .shell,
-  .clodex-home .shell,.z-final.shell { width: min(100% - 2rem,1240px); }
-  .clodex-home { background: var(--z-paper); }
-  .z-hero__eyebrow { flex-wrap: wrap; margin-bottom: 4rem; }
-  .z-hero__eyebrow-rule { display: none; }
-  .z-hero__copy h1 { font-size: clamp(4.3rem,17vw,7rem); }
-  .z-hero__proof { max-width: none; }
-  .product-shot { box-shadow: .7rem .7rem 0 color-mix(in srgb,var(--z-signal) 18%,transparent); }
-  .product-shot figcaption { align-items: flex-start; flex-direction: column; }
-  .menubar-shot { width: min(100%,28rem); }
-  .z-section h2 { font-size: clamp(3rem,13vw,5.2rem); }
-  .tool-grid,.mode-grid { grid-template-columns: 1fr; }
-  .z-context__grid { grid-template-columns: 1fr; }
-  .z-context__layer + .z-context__layer { border-top: 1px solid var(--z-line); border-left: 0; }
-  .tool-card + .tool-card,.mode-card + .mode-card { border-top: 1px solid var(--z-line); border-left: 0; }
-  .tool-card { min-height: 23rem; }
-  .guide-row { grid-template-columns: 3rem 1fr auto; gap: 1rem; padding-block: 1.5rem; }
-  .guide-row p { grid-column: 2 / -1; }
-  .guide-row__arrow { grid-column: 3; grid-row: 1; }
-}
-
-@media (max-width: 560px) {
+  body:has(.clodex-home) .site-footer > .shell { width: calc(100vw - 2rem); }
   body:has(.clodex-home) .brand__strapline { display: none; }
-  .z-hero__copy h1 { font-size: clamp(3.7rem,18vw,5.4rem); line-height: .82; }
-  .z-hero__actions,.z-final__actions { display: grid; }
-  .z-button { width: 100%; }
-  .z-hero__proof { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .z-hero__proof > div:nth-child(3) { border-left: 0; }
-  .z-hero__proof > div:nth-child(n+3) { border-top: 1px solid var(--z-line); }
-  .product-shot__bar span:last-child { display: none; }
-  .feature-grid { grid-template-columns: 1fr; }
-  .feature-card,.feature-card:nth-child(even) { min-height: 0; border-left: 0; }
-  .feature-card h3 { padding-top: 4rem; }
-  .z-context__layer { padding-inline: 0; }
-  .z-context__layer h3 { margin-top: 3rem; }
-  .z-context__layer > p { margin-bottom: 2.5rem; }
-  .trust-note { grid-template-columns: 1fr; }
-  .trust-note .text-link { grid-column: auto; }
-  .mode-card { grid-template-columns: 1fr; min-height: 0; }
-  .mode-card__index { grid-row: auto; margin-bottom: 2rem; }
-  .mode-card ul { margin-top: 3rem; }
-  .guide-row { grid-template-columns: 2.2rem 1fr auto; }
-  .menubar-shot__canvas { padding: 1rem; }
-  .z-final { padding: 2rem; }
-  .z-final h2 { font-size: clamp(3.1rem,15vw,5rem); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .reveal,.live-dot,.signal-strip > div { opacity: 1; transform: none; animation: none; }
-  .tool-card,.guide-row,.mode-card,.z-button { transition: none; }
+  .cx-pill { font-size: 0.74rem; line-height: 1.35; }
+  .cx-steps,
+  .cx-tools,
+  .cx-docs__grid { grid-template-columns: minmax(0, 1fr); }
+  .cx-step { grid-template-columns: minmax(0, 1fr); padding: 1.25rem; }
+  .cx-chat { padding: 1rem; }
+  .cx-board { margin-top: -1.25rem; width: 92%; }
+  .cx-trust { padding: 1.4rem; }
+  .cx-cmd code { font-size: 0.78rem; }
+  .cx-actions .cx-btn { flex: 1 1 auto; justify-content: center; }
 }
