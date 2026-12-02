@@ -1,43 +1,107 @@
 name: Release
 
-# Push a tag like v0.1.0 (matching Cargo.toml) to build every platform and
-# publish a GitHub Release with the archives and SHA256SUMS.
+# Push a tag like v0.1.0 (matching Cargo.toml) to build and test every
+# platform on its own native runner and publish a GitHub Release with the
+# archives and SHA256SUMS. Running the workflow by hand (workflow_dispatch) is a
+# dry run: it builds, tests and uploads the same archives as the `dist`
+# artifact, and never publishes.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Cross-compile archives
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-15
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-gnu
+            os: windows-2025
+            # A MinGW host toolchain, so build scripts and tests run as GNU
+            # binaries too; the runner's MinGW gcc compiles the C dependencies.
+            toolchain: stable-x86_64-pc-windows-gnu
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Tag matches Cargo.toml version
+        if: github.event_name == 'push'
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version" >&2; exit 1; }
+      - name: musl C toolchain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq musl-tools
+          echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.target }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-pc-windows-gnu
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+          toolchain: ${{ matrix.toolchain || 'stable' }}
+          targets: ${{ matrix.target }}
+      - name: Liveboard build
+        working-directory: liveboard
+        run: bun install --frozen-lockfile && bun run build
+      - name: Build
+        run: cargo build --release --locked --target "${{ matrix.target }}"
+      - name: Test
+        run: cargo test --release --locked --target "${{ matrix.target }}"
+      - name: Package
+        run: scripts/package.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          version: 0.13.0
-      - run: cargo install --locked cargo-zigbuild --version 0.24.1
-      - run: bash scripts/dist.sh
+          name: archive-${{ matrix.target }}
+          path: dist/clodex-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  assemble:
+    name: Checksums
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: Check the archive set and write SHA256SUMS
+        working-directory: dist
+        run: |
+          # The asset names scripts/install.sh and scripts/install.ps1 download.
+          expected="clodex-aarch64-apple-darwin.tar.gz clodex-aarch64-unknown-linux-musl.tar.gz clodex-x86_64-apple-darwin.tar.gz clodex-x86_64-pc-windows-gnu.zip clodex-x86_64-unknown-linux-musl.tar.gz"
+          actual=$(printf '%s\n' * | LC_ALL=C sort | paste -sd' ' -)
+          [ "$actual" = "$expected" ] || { echo "archives: $actual, expected: $expected" >&2; exit 1; }
+          sha256sum clodex-* > SHA256SUMS
+          cat SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dist
           path: dist/
+          if-no-files-found: error
 
   publish:
-    name: Add Clodex.app and publish
-    needs: build
-    runs-on: macos-15
+    name: Publish
+    needs: assemble
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -46,7 +110,6 @@ jobs:
         with:
           name: dist
           path: dist
-      - run: scripts/package-macos.sh
       - name: Release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"

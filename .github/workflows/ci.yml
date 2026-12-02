@@ -13,23 +13,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Rust + Liveboard
-    runs-on: ubuntu-24.04
+  rust:
+    name: Rust (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: macOS
+            os: macos-15
+          - name: Windows
+            os: windows-2025
+            # The release ships the MinGW (x86_64-pc-windows-gnu) build.
+            toolchain: stable-x86_64-pc-windows-gnu
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: ${{ matrix.toolchain || 'stable' }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Liveboard typecheck, tests and build
+        if: runner.os == 'Linux'
         working-directory: liveboard
         run: bun install --frozen-lockfile && bun run check
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - name: Liveboard build
+        if: runner.os != 'Linux'
+        working-directory: liveboard
+        run: bun install --frozen-lockfile && bun run build
+      - if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
 
   docs:
     name: Docs site
