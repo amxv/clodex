@@ -14,8 +14,6 @@ pub struct RuntimeFile {
     pub started_at: i64,
     pub expires_at: Option<i64>,
     pub start_dir: String,
-    pub public_host: String,
-    pub mcp_port: u16,
     pub liveboard_port: u16,
     /// Bearer token for the loopback control API (stop, status, Liveboard login).
     pub control_token: String,

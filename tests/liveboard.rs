@@ -21,23 +21,6 @@ fn client() -> reqwest::Client {
         .unwrap()
 }
 
-async fn call(port: u16, name: &str, args: Value, session: &str) -> Value {
-    client()
-        .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("host", HOST)
-        .header("accept", "application/json, text/event-stream")
-        .header("cf-access-jwt-assertion", sign(good_claims()))
-        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
-                      "params":{"name": name, "arguments": args,
-                                "_meta": {"com.anthropic/session": session}}}))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap()
-}
-
 struct Viewer {
     base: String,
     cookie: String,
@@ -120,11 +103,10 @@ async fn two_chats_stream_live_to_the_liveboard() {
     let runtime = start_runtime(
         paths,
         config.clone(),
-        verifier(),
         ServeOptions {
             start_dir: home.path().to_path_buf(),
             ttl: None,
-            tunnel: None,
+            relay_url: None,
         },
     )
     .await
@@ -145,23 +127,17 @@ async fn two_chats_stream_live_to_the_liveboard() {
         .unwrap();
     assert_eq!(events.status(), 200);
 
-    let first = call(
-        config.mcp_port,
+    let first = call_tool(
+        &runtime.mcp,
         "Bash",
         json!({"command": "echo one; sleep 0.3; echo two", "description": "Print two lines"}),
         "v1.chat-a",
     )
     .await;
     assert_eq!(first["result"]["content"][0]["text"], "one\ntwo");
-    call(
-        config.mcp_port,
-        "Bash",
-        json!({"command": "pwd"}),
-        "v1.chat-b",
-    )
-    .await;
-    let alias = call(
-        config.mcp_port,
+    call_tool(&runtime.mcp, "Bash", json!({"command": "pwd"}), "v1.chat-b").await;
+    let alias = call_tool(
+        &runtime.mcp,
         "SetAgentAlias",
         json!({"alias": "Release checklist"}),
         "v1.chat-a",

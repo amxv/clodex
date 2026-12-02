@@ -1,63 +1,58 @@
 #![allow(dead_code)]
 
+pub mod relay;
+
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use clodex::access::{AccessPolicy, AccessVerifier, parse_jwks};
 use clodex::config::Config;
 use clodex::history::History;
+use clodex::mcp::McpServer;
 use clodex::recorder::Recorder;
 use clodex::redact::Redactor;
 use clodex::shell::Shell;
 use clodex::tools::Engine;
-use jsonwebtoken::jwk::JwkSet;
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde_json::{Value, json};
 
-pub const TEAM: &str = "testteam.cloudflareaccess.com";
-pub const AUD: &str = "test-aud-tag";
-pub const EMAIL: &str = "owner@example.com";
-pub const HOST: &str = "clodex.example.com";
-
-pub fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
+/// The headers claude.ai sends with a stateless (2026-07-28) MCP request.
+pub fn mcp_headers(method: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("mcp-protocol-version".to_owned(), "2026-07-28".to_owned()),
+        ("mcp-method".to_owned(), method.to_owned()),
+        (
+            "accept".to_owned(),
+            "application/json, text/event-stream".to_owned(),
+        ),
+        ("content-type".to_owned(), "application/json".to_owned()),
+    ])
 }
 
-/// Signs with a throwaway RSA key generated for these tests only. Its public
-/// half is `fixtures/test-jwks.json`; production never loads either file and
-/// fetches Cloudflare Access keys from the team's `/cdn-cgi/access/certs`.
-pub fn sign(claims: Value) -> String {
-    let pem = include_bytes!("../fixtures/test-signing-key.pem");
-    let mut header = Header::new(Algorithm::RS256);
-    header.kid = Some("test-kid".into());
-    encode(&header, &claims, &EncodingKey::from_rsa_pem(pem).unwrap()).unwrap()
+pub fn tool_call_body(name: &str, args: Value, session: &str) -> Vec<u8> {
+    json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+           "params":{"name": name, "arguments": args,
+                     "_meta": {"com.anthropic/session": session,
+                               "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                               "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+                               "io.modelcontextprotocol/clientCapabilities": {}}}})
+    .to_string()
+    .into_bytes()
 }
 
-pub fn good_claims() -> Value {
-    json!({
-        "aud": [AUD],
-        "email": EMAIL,
-        "exp": now() + 300,
-        "iat": now(),
-        "iss": format!("https://{TEAM}"),
-        "sub": "user-123",
-        "type": "app",
-    })
-}
-
-pub fn with(mut claims: Value, key: &str, value: Value) -> Value {
-    claims[key] = value;
-    claims
-}
-
-pub fn verifier() -> Arc<AccessVerifier> {
-    let set: JwkSet = serde_json::from_str(include_str!("../fixtures/test-jwks.json")).unwrap();
-    let policy = AccessPolicy::new(TEAM, AUD, EMAIL);
-    Arc::new(AccessVerifier::with_keys(policy, parse_jwks(&set).unwrap()).unwrap())
+/// A tool call answered by the in-process MCP server, as the relay link does it.
+pub async fn call_tool(mcp: &McpServer, name: &str, args: Value, session: &str) -> Value {
+    let mut headers = mcp_headers("tools/call");
+    headers.insert("mcp-name".into(), name.into());
+    let reply = mcp
+        .handle(&headers, tool_call_body(name, args, session))
+        .await;
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    serde_json::from_slice(&reply.body).unwrap()
 }
 
 pub struct TestEngine {
@@ -108,23 +103,11 @@ pub fn free_port() -> u16 {
 }
 
 pub fn test_config() -> Config {
-    let mut mcp_port = free_port();
-    let mut liveboard_port = free_port();
-    while liveboard_port == mcp_port {
-        liveboard_port = free_port();
-        mcp_port = free_port();
-    }
     Config {
-        public_host: HOST.into(),
-        team_domain: TEAM.into(),
-        access_aud: AUD.into(),
-        allowed_email: EMAIL.into(),
+        relay_url: "http://127.0.0.1:9".into(),
         account_id: "acct".into(),
-        tunnel_id: "tid".into(),
-        tunnel_name: "clodex".into(),
-        mcp_port,
-        liveboard_port,
+        worker_name: "clodex-test".into(),
+        liveboard_port: free_port(),
         history_retention_days: 60,
-        cloudflared: None,
     }
 }

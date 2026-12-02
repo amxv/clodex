@@ -13,25 +13,24 @@ const features = [
 ];
 
 const tools = [
-  { index: "01", name: "Bash", verb: "Run", body: "Your shell with Claude Code's semantics: a working directory that follows cd, 120-second default timeout, and background tasks for anything longer than claude.ai's 240 seconds." },
+  { index: "01", name: "Bash", verb: "Run", body: "Your shell with Claude Code's semantics: a working directory that follows cd, 120-second default timeout, and background tasks for anything longer than claude.ai's 230-second limit allows." },
   { index: "02", name: "Read", verb: "Look", body: "cat -n numbered lines, offsets and limits, images as images, and Claude Code's messages for empty, missing and binary files." },
-  { index: "03", name: "Edit", verb: "Change", body: "Exact string replacement with read-before-edit, and Claude Code's errors for strings that are missing or not unique." },
-  { index: "04", name: "Write", verb: "Create", body: "Create or overwrite files, with parent directories created and existing files protected until they have been read." }
+  { index: "03", name: "Edit", verb: "Change", body: "Exact string replacement with read-before-edit, and Claude Code's errors for strings that are missing or not unique." }
 ];
 
 const docsLinks = [
-  ["01", "Quick start", "/docs/guide/quick-start", "Install, connect claude.ai through Cloudflare, and run your first chat."],
-  ["02", "Setup", "/docs/guide/setup", "The Cloudflare token, what clodex setup provisions, and adding the connector."],
+  ["01", "Quick start", "/docs/guide/quick-start", "Install, set up, connect claude.ai, and run your first chat."],
+  ["02", "Setup", "/docs/guide/setup", "What clodex setup deploys, pairing codes, updates and moving from 0.1."],
   ["03", "Liveboard", "/docs/guide/liveboard", "Per-chat columns, live output, diffs, aliases and focus views."],
-  ["04", "Tools", "/docs/reference/tools", "The exact Bash, Read, Edit, Write and TaskStop contract."],
-  ["05", "Security model", "/docs/reference/security", "Access sign-in, origin JWT checks, loopback-only services and what is never logged."],
+  ["04", "Tools", "/docs/reference/tools", "The exact Bash, Read, Edit and TaskStop contract."],
+  ["05", "Security model", "/docs/reference/security", "Your own relay, pairing-code sign-in, no listening port and what is never logged."],
   ["06", "Source", "https://github.com/amxv/clodex", "The Rust runtime, SolidJS Liveboard, Swift menu bar app and this site."]
 ];
 ---
 
 <BaseLayout
   title={`${siteConfig.name} | ${siteConfig.strapline}`}
-  description="Give claude.ai Claude Code's Bash, Read, Edit and Write tools on your own computer, through Cloudflare Tunnel and Access, with a live view of every tool call."
+  description="Give claude.ai Claude Code's Bash, Read and Edit tools on your own computer, through a relay in your own free Cloudflare account, with a live view of every tool call."
   siteConfig={siteConfig}
   primaryNav={primaryNav}
 >
@@ -48,7 +47,7 @@ const docsLinks = [
         <p class="z-overline reveal reveal--2">Claude Code's tools, from claude.ai</p>
         <h1 class="reveal reveal--3">Give claude.ai<br />your <em>computer.</em></h1>
         <p class="z-hero__lede reveal reveal--4">
-          clodex gives claude.ai the Bash, Read, Edit and Write tools Claude already knows from Claude Code, running on your own Mac, Linux or Windows machine through a Cloudflare named Tunnel and Access sign-in.
+          clodex gives claude.ai the Bash, Read and Edit tools Claude already knows from Claude Code, running on your own Mac, Linux or Windows machine through a small relay in your own free Cloudflare account.
         </p>
         <div class="z-hero__actions reveal reveal--5">
           <a class="z-button z-button--signal" href="/docs/guide/quick-start">Get started <span aria-hidden="true">↗</span></a>
@@ -58,7 +57,7 @@ const docsLinks = [
       </div>
 
       <div class="z-hero__proof reveal reveal--6" aria-label="Core clodex facts">
-        <div><strong>04</strong><span>Claude Code tools</span></div>
+        <div><strong>03</strong><span>Claude Code tools</span></div>
         <div><strong>0</strong><span>inbound ports</span></div>
         <div><strong>∞</strong><span>claude.ai chats</span></div>
         <div><strong>LIVE</strong><span>observable</span></div>
@@ -67,7 +66,7 @@ const docsLinks = [
       <figure class="product-shot reveal reveal--6">
         <div class="product-shot__bar">
           <span>CLODEX / LIVEBOARD</span>
-          <span class="product-shot__status"><i aria-hidden="true"></i> tunnel ready</span>
+          <span class="product-shot__status"><i aria-hidden="true"></i> relay connected</span>
           <span>CLAUDE.AI + YOUR MACHINE</span>
         </div>
         <img
@@ -113,7 +112,7 @@ const docsLinks = [
           <div class="menubar-shot__bar"><span>CLODEX / macOS</span><span>native Swift</span></div>
           <div class="menubar-shot__canvas">
             <div class="native-menu">
-              <div class="native-menu__row native-menu__row--muted"><span class="native-menu__icon">●</span><strong>clodex is running · tunnel ready · stops in 3h</strong></div>
+              <div class="native-menu__row native-menu__row--muted"><span class="native-menu__icon">●</span><strong>clodex is running · stops in 3h</strong></div>
               <div class="native-menu__rule"></div>
               <div class="native-menu__row native-menu__row--muted"><span class="native-menu__icon">▶</span><strong>clodex is Running</strong></div>
               <div class="native-menu__row native-menu__row--muted"><span class="native-menu__icon">◷</span><strong>Start with Time Limit</strong></div>
@@ -132,7 +131,7 @@ const docsLinks = [
         <div class="menubar-steps">
           <article><span>01</span><div><strong>Log in</strong><p>The clodex menu bar item appears. claude.ai cannot reach your machine yet.</p></div></article>
           <article><span>02</span><div><strong>Choose a start folder</strong><p>Set it once, or switch it whenever Claude should begin somewhere else.</p></div></article>
-          <article><span>03</span><div><strong>Start clodex</strong><p>Optionally with a time limit. The tunnel connects in a second or two.</p></div></article>
+          <article><span>03</span><div><strong>Start clodex</strong><p>Optionally with a time limit. It connects to your relay in a second or two.</p></div></article>
           <article><span>04</span><div><strong>Open claude.ai</strong><p>Turn on the clodex connector in one or many chats.</p></div></article>
           <article><span>05</span><div><strong>Open the Liveboard</strong><p>Watch commands, output and diffs beside the work.</p></div></article>
           <article><span>06</span><div><strong>Stop when done</strong><p>One click closes access and stops every command clodex started.</p></div></article>
@@ -142,8 +141,8 @@ const docsLinks = [
       <div class="setup-once">
         <div>
           <p class="z-overline">First time only</p>
-          <h3>Install, set up Cloudflare, add the connector.</h3>
-          <p><code>clodex setup</code> creates or reuses the Access app with Managed OAuth for claude.ai, the named Tunnel and the DNS record. Then add <code>https://&lt;hostname&gt;/mcp</code> as a custom connector in claude.ai.</p>
+          <h3>Install, set up, connect claude.ai.</h3>
+          <p><code>clodex setup</code> walks you through a free Cloudflare account and puts your own relay in it. Add the URL it prints as a custom connector in claude.ai and enter the pairing code it shows. No domain or card needed.</p>
         </div>
         <div class="code-window">
           <div class="code-window__bar">
@@ -156,7 +155,7 @@ curl -fsSL https://clodex.ashray.xyz/install.sh | sh
 # Windows PowerShell
 irm https://clodex.ashray.xyz/install.ps1 | iex
 
-clodex setup --hostname clodex-mcp.example.com --email you@example.com
+clodex setup
 clodex start --ttl 4h`}</code></pre>
         </div>
       </div>
@@ -186,7 +185,7 @@ clodex start --ttl 4h`}</code></pre>
       <div class="trust-note">
         <span>TRUST MODEL</span>
         <p>
-          clodex runs as your logged-in user and can generally do what that user can do. Only requests signed by your Cloudflare Access app, for your one email, reach it, and nothing listens beyond <em>loopback</em>.
+          clodex runs as your logged-in user and can generally do what that user can do. Only claude.ai sessions you approved with a one-time pairing code reach it, through a relay in your own Cloudflare account, and nothing listens beyond <em>loopback</em>.
         </p>
         <a class="text-link" href="/docs/reference/security">Read the security model <span aria-hidden="true">→</span></a>
       </div>
@@ -200,7 +199,7 @@ clodex start --ttl 4h`}</code></pre>
         </div>
         <div class="z-section__intro">
           <p>
-            Tool names, parameters and messages follow Claude Code, so Claude works the way it does in its own harness, within claude.ai's 240-second and 150,000-character limits.
+            Tool names, parameters and messages follow Claude Code, so Claude works the way it does in its own harness, within claude.ai's 230-second and 150,000-character limits.
           </p>
           <a class="text-link" href="/docs/reference/tools">Read the tool contract <span aria-hidden="true">↗</span></a>
         </div>

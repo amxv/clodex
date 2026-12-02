@@ -70,7 +70,7 @@ pub struct Invocation {
     pub cwd: Option<String>,
     /// Short model-facing result or error message (not the full output).
     pub result: Option<String>,
-    /// Unified diff for Edit and Write.
+    /// Unified diff for Edit.
     pub diff: Option<String>,
     /// Characters of output captured so far.
     pub output_chars: u64,

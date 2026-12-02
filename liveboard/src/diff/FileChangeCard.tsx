@@ -61,7 +61,6 @@ export function fileChangeRevision(change: PresentationFileChange) {
   hash = hashPart(hash, change.operation)
   hash = hashPart(hash, change.path)
   hash = hashPart(hash, change.old_path ?? '')
-  hash = hashPart(hash, change.write_mode ?? '')
   hash = hashPart(hash, String(change.added))
   hash = hashPart(hash, String(change.removed))
   hash = hashPart(hash, change.diff_truncated ? '1' : '0')
@@ -275,9 +274,6 @@ function FileChangeItem(props: {
       </div>
       <Show when={openError()}>
         {(message) => <div class="diff-open-error">{message()}</div>}
-      </Show>
-      <Show when={props.change.write_mode}>
-        {(mode) => <div class="diff-write-mode">{mode()}</div>}
       </Show>
       <Show when={expanded()}>
         <Show

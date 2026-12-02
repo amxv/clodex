@@ -1,7 +1,7 @@
-//! clodex: claude.ai -> Cloudflare Access (Managed OAuth) -> Cloudflare Tunnel
-//! -> a loopback MCP server on the user's computer with Claude Code style tools.
+//! clodex: claude.ai -> the clodex relay (a Worker in the user's own
+//! Cloudflare account, with its own OAuth) -> an outbound WebSocket opened by
+//! clodex -> an in-process MCP server with Claude Code style tools.
 
-pub mod access;
 pub mod autostart;
 pub mod config;
 pub mod daemon;
@@ -15,13 +15,14 @@ pub mod liveboard;
 pub mod mcp;
 pub mod menubar;
 pub mod observer;
+pub mod pairing;
 pub mod paths;
 pub mod prefs;
 pub mod presentation;
 pub mod recorder;
 pub mod redact;
+pub mod relay;
 pub mod runtime_file;
 pub mod setup;
 pub mod shell;
 pub mod tools;
-pub mod tunnel;

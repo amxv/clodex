@@ -13,23 +13,23 @@ struct RuntimeStatus {
     var configured: Bool
     var running: Bool
     var connectorURL: String?
-    var tunnelState: String?
+    var relayState: String?
     var startDir: String?
     var expiresAtMs: Double?
     var nowMs: Double?
     var backgroundTasks: Int
 
     static let unknown = RuntimeStatus(
-        configured: false, running: false, connectorURL: nil, tunnelState: nil,
+        configured: false, running: false, connectorURL: nil, relayState: nil,
         startDir: nil, expiresAtMs: nil, nowMs: nil, backgroundTasks: 0
     )
 
-    init(configured: Bool, running: Bool, connectorURL: String?, tunnelState: String?,
+    init(configured: Bool, running: Bool, connectorURL: String?, relayState: String?,
          startDir: String?, expiresAtMs: Double?, nowMs: Double?, backgroundTasks: Int) {
         self.configured = configured
         self.running = running
         self.connectorURL = connectorURL
-        self.tunnelState = tunnelState
+        self.relayState = relayState
         self.startDir = startDir
         self.expiresAtMs = expiresAtMs
         self.nowMs = nowMs
@@ -41,12 +41,12 @@ struct RuntimeStatus {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
         let state = object["state"] as? [String: Any]
-        let tunnel = state?["tunnel"] as? [String: Any]
+        let relay = state?["relay"] as? [String: Any]
         self.init(
             configured: object["connector_url"] is String,
             running: object["running"] as? Bool ?? false,
             connectorURL: object["connector_url"] as? String,
-            tunnelState: tunnel?["state"] as? String,
+            relayState: relay?["state"] as? String,
             startDir: state?["start_dir"] as? String,
             expiresAtMs: (state?["expires_at"] as? NSNumber)?.doubleValue,
             nowMs: (state?["now"] as? NSNumber)?.doubleValue,
@@ -66,6 +66,13 @@ struct RuntimeStatus {
         if minutes > 0 { return "\(minutes)m" }
         return "\(seconds)s"
     }
+}
+
+/// What `clodex pair --json` reports.
+struct PairingCode: Decodable {
+    let code: String
+    let expires_in: Int
+    let connector_url: String
 }
 
 /// What `clodex autostart status --json` reports.

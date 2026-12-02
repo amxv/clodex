@@ -1,6 +1,6 @@
 //! The MCP surface: tool names, parameters and descriptions follow Claude
-//! Code's Bash, Read, Edit, Write and TaskStop, adjusted for claude.ai (calls
-//! end at 240 s and results are limited to about 150,000 characters).
+//! Code's Bash, Read, Edit and TaskStop, adjusted for claude.ai (calls
+//! end at 230 s and results are limited to about 150,000 characters).
 
 use std::sync::Arc;
 
@@ -12,17 +12,18 @@ use rmcp::model::{
 };
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
 
 use super::Engine;
 use super::bash::{BashRequest, ToolOutput, run_bash, task_stop};
-use super::files::{EditRequest, ReadOutput, ReadRequest, WriteRequest, edit, read, write};
+use super::files::{EditRequest, ReadOutput, ReadRequest, edit, read};
 use super::text::cap_result;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct BashInput {
     /// The command to execute
     pub command: String,
-    /// Optional timeout in milliseconds (max 230000). Defaults to 120000. A command still running at its timeout moves to the background.
+    /// Optional timeout in milliseconds (max 200000). Defaults to 120000. A command still running at its timeout moves to the background.
     pub timeout: Option<f64>,
     /// Clear, concise description of what this command does in 5-10 words, in active voice.
     pub description: Option<String>,
@@ -52,14 +53,6 @@ pub struct EditInput {
     /// Replace all occurrences of old_string (default false)
     #[serde(default)]
     pub replace_all: Option<bool>,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct WriteInput {
-    /// The absolute path to the file to write (must be absolute, not relative)
-    pub file_path: String,
-    /// The content to write to the file
-    pub content: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -116,7 +109,7 @@ fn conversation_of(meta: &RequestMetaObject) -> String {
 impl ClodexTools {
     #[tool(
         name = "Bash",
-        description = "Executes a bash command on the USER'S OWN COMPUTER (their real machine, reached through clodex), not in a sandbox or code-execution container. Commands have real, persistent effects on the user's files and system.\n\nUsage notes:\n- The working directory persists between commands in this conversation: a `cd` in a command that exits 0 carries over to the next command. Environment variables and shell state do not persist. It starts in the directory clodex was started from (see the server instructions).\n- Always quote file paths that contain spaces with double quotes. Prefer absolute paths.\n- The command must be non-interactive: stdin is closed, so anything that prompts fails. Use flags like --yes or -y.\n- timeout is in milliseconds: default 120000 (2 minutes), max 230000, because claude.ai ends a tool call at 240 seconds. A command that is still running at its timeout is moved to the background instead of being stopped (unless it starts with `sleep`); the result gives its task ID and output file.\n- run_in_background: true starts the command as a background task and returns at once with its task ID and the path of the file its output is written to. Read that file with the Read tool to check progress; a line `[clodex] background command exited with code N` is appended when it ends. Stop it with TaskStop. Use this for dev servers, watchers and builds longer than about 3 minutes.\n- stdout and stderr are combined. Output over 30000 characters is saved to a file and the result shows its path and a preview; read the rest with Read.\n- Prefer the Read, Edit and Write tools over cat/head/tail, sed/awk and echo/heredoc redirection for reading and changing files.\n- Chain dependent commands with &&; use ; when later commands should run even if earlier ones fail.",
+        description = "Executes a bash command on the USER'S OWN COMPUTER (their real machine, reached through clodex), not in a sandbox or code-execution container. Commands have real, persistent effects on the user's files and system.\n\nUsage notes:\n- The working directory persists between commands in this conversation: a `cd` in a command that exits 0 carries over to the next command. Environment variables and shell state do not persist. It starts in the directory clodex was started from (see the server instructions).\n- Always quote file paths that contain spaces with double quotes. Prefer absolute paths.\n- The command must be non-interactive: stdin is closed, so anything that prompts fails. Use flags like --yes or -y.\n- timeout is in milliseconds: default 120000 (2 minutes), max 200000 (200 seconds), because claude.ai ends a tool call at 230 seconds. A command that is still running at its timeout is moved to the background instead of being stopped (unless it starts with `sleep`); the result gives its task ID and output file.\n- run_in_background: true starts the command as a background task and returns at once with its task ID and the path of the file its output is written to. Read that file with the Read tool to check progress; a line `[clodex] background command exited with code N` is appended when it ends. Stop it with TaskStop. Use this for dev servers, watchers and builds that may take longer than about 3 minutes.\n- stdout and stderr are combined. Output over 30000 characters is saved to a file and the result shows its path and a preview; read the rest with Read.\n- Prefer the Read and Edit tools over cat/head/tail and sed/awk for reading and changing files. Create new files or replace whole files with a quoted heredoc (cat > file <<'EOF'); Read an existing file before replacing it.\n- Chain dependent commands with &&; use ; when later commands should run even if earlier ones fail.",
         annotations(
             title = "Bash on your computer",
             read_only_hint = false,
@@ -129,9 +122,10 @@ impl ClodexTools {
         &self,
         Parameters(input): Parameters<BashInput>,
         meta: RequestMetaObject,
+        cancelled: CancellationToken,
     ) -> CallToolResult {
         let conversation = conversation_of(&meta);
-        let out = run_bash(
+        let run = run_bash(
             &self.engine,
             &conversation,
             BashRequest {
@@ -140,14 +134,21 @@ impl ClodexTools {
                 description: input.description,
                 run_in_background: input.run_in_background.unwrap_or(false),
             },
-        )
-        .await;
+        );
+        // rmcp runs this handler in its own task and only signals the token
+        // when the caller gives up (claude.ai disconnected, or the relay sent a
+        // cancel). Dropping `run` then moves a running foreground command to
+        // the background instead of leaving it waiting for a reply nobody reads.
+        let out = tokio::select! {
+            out = run => out,
+            _ = cancelled.cancelled() => ToolOutput::error("The call was cancelled; a command still running continues in the background."),
+        };
         self.respond(&conversation, out)
     }
 
     #[tool(
         name = "Read",
-        description = "Reads a file from the USER'S OWN COMPUTER (their real machine, reached through clodex), not from a sandbox. You can access any file on the machine directly with this tool.\n\nUsage:\n- file_path should be an absolute path (relative paths are resolved against this conversation's working directory).\n- By default it reads up to 2000 lines from the start of the file. You can optionally give a line offset and limit (especially handy for long files), but it's recommended to read the whole file by not providing these parameters.\n- Lines longer than 2000 characters are truncated.\n- Results are returned in cat -n format, with line numbers starting at 1.\n- Reads images (PNG, JPEG, GIF, WebP) and returns them as images you can see.\n- Reads files only, not directories; list a directory with Bash (ls).\n- Reading a file is required before editing or overwriting it with Edit or Write.",
+        description = "Reads a file from the USER'S OWN COMPUTER (their real machine, reached through clodex), not from a sandbox. You can access any file on the machine directly with this tool.\n\nUsage:\n- file_path should be an absolute path (relative paths are resolved against this conversation's working directory).\n- By default it reads up to 2000 lines from the start of the file. You can optionally give a line offset and limit (especially handy for long files), but it's recommended to read the whole file by not providing these parameters.\n- Lines longer than 2000 characters are truncated.\n- Results are returned in cat -n format, with line numbers starting at 1.\n- Reads images (PNG, JPEG, GIF, WebP) and returns them as images you can see.\n- Reads files only, not directories; list a directory with Bash (ls).\n- Reading a file is required before editing it with Edit.",
         annotations(
             title = "Read a file on your computer",
             read_only_hint = true,
@@ -220,40 +221,6 @@ impl ClodexTools {
         })
         .await
         .unwrap_or_else(|e| ToolOutput::error(format!("Edit failed: {e}")));
-        self.respond(&conversation, out)
-    }
-
-    #[tool(
-        name = "Write",
-        description = "Writes a file on the USER'S OWN COMPUTER (their real machine, reached through clodex), creating parent directories as needed.\n\nUsage:\n- This tool overwrites the existing file if there is one at the provided path.\n- If this is an existing file, you MUST use the Read tool first to read the file's contents. This tool fails if you did not read the file first.\n- Prefer the Edit tool for changing existing files; it only sends the diff. Use Write to create new files or for complete rewrites.",
-        annotations(
-            title = "Write a file on your computer",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    async fn write(
-        &self,
-        Parameters(input): Parameters<WriteInput>,
-        meta: RequestMetaObject,
-    ) -> CallToolResult {
-        let conversation = conversation_of(&meta);
-        let engine = self.engine.clone();
-        let conv = conversation.clone();
-        let out = tokio::task::spawn_blocking(move || {
-            write(
-                &engine,
-                &conv,
-                WriteRequest {
-                    file_path: input.file_path,
-                    content: input.content,
-                },
-            )
-        })
-        .await
-        .unwrap_or_else(|e| ToolOutput::error(format!("Write failed: {e}")));
         self.respond(&conversation, out)
     }
 
@@ -342,12 +309,12 @@ pub fn instructions(engine: &Engine) -> String {
         Err(_) => "unavailable",
     };
     format!(
-        "clodex runs Claude Code style tools (Bash, Read, Edit, Write, TaskStop) on the user's OWN computer \
+        "clodex runs Claude Code style tools (Bash, Read, Edit, TaskStop) on the user's OWN computer \
          ({os}/{arch}, shell: {shell}), not in a sandbox or code-execution container. Use clodex tools whenever \
          the user asks about or wants to act on their own machine, files or projects; commands and edits have \
          real effects. clodex was started in {start}, which is the initial working directory for Bash and for \
          relative paths. Each claude.ai conversation keeps its own working directory and read-before-edit state. \
-         A tool call must finish within 240 seconds, so run long builds, servers and watchers with \
+         A tool call must finish within 230 seconds (Bash waits at most 200), so run long builds, servers and watchers with \
          run_in_background and check their output file with Read. The user may be watching \
          your calls live on the clodex Liveboard; SetAgentAlias optionally names your column there.",
         os = std::env::consts::OS,

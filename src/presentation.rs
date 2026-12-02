@@ -1,7 +1,7 @@
 //! Liveboard cards ("presentation records") built from recorded tool calls,
 //! in the observer schema the Liveboard (ported from Zodex) expects:
 //! - Bash -> `command` (live output, exit code, kill/timeout)
-//! - Edit / Write -> `file_changes` (unified diff rows with line numbers)
+//! - Edit -> `file_changes` (unified diff rows with line numbers)
 //! - TaskStop -> `kill`
 //! - Read and failed edits -> `generic`
 
@@ -75,9 +75,7 @@ pub fn record(inv: &Invocation, diffs: Diffs) -> Value {
     });
     let body = match inv.tool.as_str() {
         "Bash" => command(inv),
-        "Edit" | "Write" if inv.status == Status::Ok && inv.diff.is_some() => {
-            file_changes(inv, diffs)
-        }
+        "Edit" if inv.status == Status::Ok && inv.diff.is_some() => file_changes(inv, diffs),
         "TaskStop" if inv.status == Status::Ok => kill(inv),
         _ => generic(inv),
     };
@@ -214,7 +212,6 @@ fn file_changes(inv: &Invocation, diffs: Diffs) -> Value {
             "operation": if created { "created" } else { "edited" },
             "path": inv.summary,
             "old_path": Value::Null,
-            "write_mode": if inv.tool == "Write" { Value::from("overwrite") } else { Value::Null },
             "added": added,
             "removed": removed,
             "diff_truncated": truncated,

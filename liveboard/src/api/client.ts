@@ -63,7 +63,6 @@ export interface PresentationFileChange {
   operation: 'created' | 'edited' | 'deleted' | 'renamed'
   path: string
   old_path: string | null
-  write_mode: 'overwrite' | 'append' | null
   added: number
   removed: number
   diff_truncated: boolean

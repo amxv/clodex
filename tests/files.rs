@@ -1,12 +1,11 @@
-//! Read, Edit and Write: Claude Code's formats and error behaviours.
+//! Read and Edit: Claude Code's formats and error behaviours.
 
 mod common;
 
 use clodex::events::Status;
 use clodex::tools::bash::ToolOutput;
 use clodex::tools::files::{
-    EditRequest, MODIFIED_SINCE_READ, NOT_READ, ReadOutput, ReadRequest, WriteRequest, edit, read,
-    write,
+    EditRequest, MODIFIED_SINCE_READ, NOT_READ, ReadOutput, ReadRequest, edit, read,
 };
 use common::*;
 
@@ -36,17 +35,6 @@ fn do_edit(t: &TestEngine, conv: &str, path: &str, old: &str, new: &str, all: bo
             old_string: old.to_owned(),
             new_string: new.to_owned(),
             replace_all: all,
-        },
-    )
-}
-
-fn do_write(t: &TestEngine, path: &str, content: &str) -> ToolOutput {
-    write(
-        &t.engine,
-        C,
-        WriteRequest {
-            file_path: path.to_owned(),
-            content: content.to_owned(),
         },
     )
 }
@@ -258,41 +246,7 @@ fn edit_creates_files_with_empty_old_string_and_handles_crlf() {
 }
 
 #[test]
-fn write_creates_and_overwrites_only_after_read() {
-    let t = engine();
-    let created = do_write(&t, &p(&t, "deep/dir/w.txt"), "v1\n");
-    assert_eq!(
-        created.text,
-        format!("File created successfully at: {}", p(&t, "deep/dir/w.txt"))
-    );
-
-    std::fs::write(t.path("existing.txt"), "old\n").unwrap();
-    assert_eq!(do_write(&t, &p(&t, "existing.txt"), "new\n").text, NOT_READ);
-    read_text(&t, &p(&t, "existing.txt"), None, None);
-    std::fs::write(t.path("existing.txt"), "changed elsewhere\n").unwrap();
-    assert_eq!(
-        do_write(&t, &p(&t, "existing.txt"), "new\n").text,
-        MODIFIED_SINCE_READ
-    );
-    read_text(&t, &p(&t, "existing.txt"), None, None);
-    let ok = do_write(&t, &p(&t, "existing.txt"), "new\n");
-    assert_eq!(
-        ok.text,
-        format!(
-            "The file {} has been updated successfully.",
-            p(&t, "existing.txt")
-        )
-    );
-    assert_eq!(
-        std::fs::read_to_string(t.path("existing.txt")).unwrap(),
-        "new\n"
-    );
-    // A file it created itself can be rewritten without another read.
-    assert!(!do_write(&t, &p(&t, "deep/dir/w.txt"), "v2\n").is_error);
-}
-
-#[test]
-fn edits_and_writes_are_recorded_with_diffs() {
+fn edits_are_recorded_with_diffs() {
     let t = engine();
     std::fs::write(t.path("d.txt"), "keep\nold\n").unwrap();
     read_text(&t, &p(&t, "d.txt"), None, None);

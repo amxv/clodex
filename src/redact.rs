@@ -2,7 +2,7 @@
 //!
 //! Tool results returned to claude.ai are never altered; this only applies to
 //! what clodex itself records and displays. Two layers:
-//! - exact values clodex knows are secret (the tunnel connector token and the
+//! - exact values clodex knows are secret (the relay device secret and the
 //!   per-run control token), and
 //! - common credential shapes (JWTs, GitHub/OpenAI/Anthropic/Slack/AWS/
 //!   Cloudflare tokens, `Authorization: Bearer ...`, `password=...`).
@@ -106,13 +106,13 @@ mod tests {
     #[test]
     fn masks_known_shapes_and_exact_values() {
         let r = Redactor::new();
-        r.add_secret("my-tunnel-token-value-123");
-        let input = "TUNNEL=my-tunnel-token-value-123 gh=ghp_abcdefghijklmnopqrstuvwxyz0123 \
+        r.add_secret("my-device-secret-value-123");
+        let input = "RELAY=my-device-secret-value-123 gh=ghp_abcdefghijklmnopqrstuvwxyz0123 \
                      key=AKIAABCDEFGHIJKLMNOP jwt=eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlc2ln \
                      curl -H 'Authorization: Bearer abc123def456' password=hunter22 sk-ant-api03-abcdefghijklmnopqrstuv";
         let out = r.redact(input);
         for leaked in [
-            "my-tunnel-token-value-123",
+            "my-device-secret-value-123",
             "ghp_abcdefghijklmnopqrstuvwxyz0123",
             "AKIAABCDEFGHIJKLMNOP",
             "eyJhbGciOiJSUzI1NiJ9",

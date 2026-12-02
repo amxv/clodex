@@ -77,7 +77,6 @@ function change(
     operation,
     path,
     old_path: null,
-    write_mode: null,
     added: 1,
     removed: 1,
     diff_truncated: false,
@@ -272,7 +271,6 @@ describe('file change cards', () => {
       change('deleted', '/repo/README.md', { added: 0, removed: 1 }),
       change('renamed', '/repo/Cargo.toml', {
         old_path: '/repo/config.toml',
-        write_mode: 'overwrite',
       }),
     ])
     const container = mount(() => value, stream, highlighter)

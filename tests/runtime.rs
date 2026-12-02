@@ -1,5 +1,7 @@
 //! The whole runtime over real loopback sockets: TTL expiry, history that
-//! survives restarts, Liveboard and control API authentication.
+//! survives restarts, Liveboard and control API authentication. Tool calls
+//! go to the in-process MCP server the relay link feeds (tests/relay.rs
+//! covers the link itself).
 
 mod common;
 
@@ -21,22 +23,6 @@ fn client() -> reqwest::Client {
         .unwrap()
 }
 
-async fn call_tool(port: u16, name: &str, args: Value, session: &str) -> Value {
-    let response = client()
-        .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("host", HOST)
-        .header("accept", "application/json, text/event-stream")
-        .header("cf-access-jwt-assertion", sign(good_claims()))
-        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
-                      "params":{"name": name, "arguments": args,
-                                "_meta": {"com.anthropic/session": session}}}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    response.json().await.unwrap()
-}
-
 async fn get_json(c: &reqwest::Client, base: &str, cookie: &str, path: &str) -> Value {
     let r = c
         .get(format!("{base}{path}"))
@@ -52,7 +38,7 @@ fn options(dir: &std::path::Path, ttl: Option<Duration>) -> ServeOptions {
     ServeOptions {
         start_dir: dir.to_path_buf(),
         ttl,
-        tunnel: None,
+        relay_url: None,
     }
 }
 
@@ -64,7 +50,6 @@ async fn ttl_expiry_stops_the_runtime_and_is_recorded() {
     let runtime = start_runtime(
         paths.clone(),
         config.clone(),
-        verifier(),
         options(home.path(), Some(Duration::from_millis(1500))),
     )
     .await
@@ -78,7 +63,10 @@ async fn ttl_expiry_stops_the_runtime_and_is_recorded() {
     assert!(RuntimeFile::read(&paths).unwrap().is_none());
     // Nothing listens any more.
     let gone = client()
-        .post(format!("http://127.0.0.1:{}/mcp", config.mcp_port))
+        .get(format!(
+            "http://127.0.0.1:{}/healthz",
+            config.liveboard_port
+        ))
         .send()
         .await;
     assert!(gone.is_err());
@@ -97,19 +85,14 @@ async fn history_survives_restarts_and_shows_in_the_liveboard() {
     std::fs::create_dir_all(&work).unwrap();
     let file = work.join("note.txt");
 
-    let first = start_runtime(
-        paths.clone(),
-        config.clone(),
-        verifier(),
-        options(&work, None),
-    )
-    .await
-    .unwrap();
+    let first = start_runtime(paths.clone(), config.clone(), options(&work, None))
+        .await
+        .unwrap();
     let first_id = first.runtime_file.runtime_id.clone();
     let result = call_tool(
-        config.mcp_port,
-        "Write",
-        json!({"file_path": file.to_string_lossy(), "content": "persist me\n"}),
+        &first.mcp,
+        "Edit",
+        json!({"file_path": file.to_string_lossy(), "old_string": "", "new_string": "persist me\n"}),
         "v1.persist",
     )
     .await;
@@ -117,14 +100,9 @@ async fn history_survives_restarts_and_shows_in_the_liveboard() {
     first.shutdown.cancel();
     assert_eq!(first.wait().await.unwrap(), "stopped by signal");
 
-    let second = start_runtime(
-        paths.clone(),
-        config.clone(),
-        verifier(),
-        options(&work, None),
-    )
-    .await
-    .unwrap();
+    let second = start_runtime(paths.clone(), config.clone(), options(&work, None))
+        .await
+        .unwrap();
     assert_ne!(second.runtime_file.runtime_id, first_id);
     let rt = second.runtime_file.clone();
 
@@ -180,7 +158,7 @@ async fn history_survives_restarts_and_shows_in_the_liveboard() {
     assert_eq!(detail["record"]["presentation_id"], id);
     let inv = records[0]["primary_invocation_id"].as_i64().unwrap();
     let audit = get_json(&c, &base, &cookie, &format!("/api/invocations/{inv}")).await;
-    assert_eq!(audit["invocation"]["tool_name"], "Write");
+    assert_eq!(audit["invocation"]["tool_name"], "Edit");
     assert_eq!(audit["invocation"]["agent_id"], agent);
     let prefs = get_json(&c, &base, &cookie, "/preferences").await;
     assert_eq!(prefs["max_visible_agents"], 4);
@@ -204,14 +182,9 @@ async fn liveboard_and_control_reject_unauthenticated_requests() {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(home.path());
     let config = test_config();
-    let runtime = start_runtime(
-        paths.clone(),
-        config.clone(),
-        verifier(),
-        options(home.path(), None),
-    )
-    .await
-    .unwrap();
+    let runtime = start_runtime(paths.clone(), config.clone(), options(home.path(), None))
+        .await
+        .unwrap();
     let rt = runtime.runtime_file.clone();
     let base = format!("http://127.0.0.1:{}", rt.liveboard_port);
     let c = client();
@@ -258,23 +231,13 @@ async fn liveboard_and_control_reject_unauthenticated_requests() {
         .await
         .unwrap();
     assert_eq!(rebound.status(), 403);
-    // The MCP port refuses calls without an Access assertion.
-    let mcp = c
-        .post(format!("http://127.0.0.1:{}/mcp", config.mcp_port))
-        .header("host", HOST)
-        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(mcp.status(), 403);
+    // clodex listens only on the Liveboard port: there is no MCP port to reach.
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", rt.liveboard_port)).is_err(),
+        "the Liveboard port is taken by the runtime"
+    );
     // A second runtime cannot start while the first holds the lock.
-    let second = start_runtime(
-        paths.clone(),
-        test_config(),
-        verifier(),
-        options(home.path(), None),
-    )
-    .await;
+    let second = start_runtime(paths.clone(), test_config(), options(home.path(), None)).await;
     assert!(second.is_err());
 
     let status: Value = c

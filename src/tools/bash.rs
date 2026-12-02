@@ -16,9 +16,15 @@ use crate::events::Status;
 use crate::recorder::new_id;
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
-/// claude.ai abandons a tool call at 240 s, so foreground commands stop
-/// waiting before that and move to the background instead.
-pub const MAX_TIMEOUT_MS: u64 = 230_000;
+/// claude.ai abandons an MCP tool call after 230 s, not the 240 s its docs
+/// state: observed 2026-12-02 in a real claude.ai chat, where a 230 s call
+/// failed with "timed out after 230s. The outcome is unknown" and a 215 s call
+/// passed (219 s end to end).
+pub const CLAUDE_AI_CALL_LIMIT_MS: u64 = 230_000;
+/// Foreground commands stop waiting at 200 s and move to the background, so
+/// the reply reaches claude.ai at about 205-210 s, relay overhead included
+/// (a `sleep` command is stopped instead, which can take 5 s more).
+pub const MAX_TIMEOUT_MS: u64 = 200_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolOutput {
@@ -396,6 +402,9 @@ mod tests {
         );
         assert_eq!(clamp_timeout(Some(5000.0)).as_millis(), 5000);
         assert_eq!(clamp_timeout(Some(-3.0)).as_millis(), 120_000);
+        assert_eq!(MAX_TIMEOUT_MS, 200_000);
+        // Room for the stop or move to the background, the relay round trip and claude.ai's overhead.
+        const { assert!(CLAUDE_AI_CALL_LIMIT_MS - MAX_TIMEOUT_MS >= 25_000) };
     }
 
     #[test]

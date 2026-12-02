@@ -3,6 +3,7 @@
 # Environment:
 #   CLODEX_VERSION   release tag to install (default: latest), e.g. v0.1.0
 #   CLODEX_BIN_DIR   install directory (default: %LOCALAPPDATA%\Programs\clodex)
+#   CLODEX_NO_SETUP  set to skip the offer to run `clodex setup` at the end
 $ErrorActionPreference = 'Stop'
 
 $repo = 'amxv/clodex'
@@ -39,10 +40,15 @@ try {
   if (-not (Get-Command bash.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramFiles\Git\bin\bash.exe")) {
     Write-Host "clodex: install Git for Windows for the Bash tool: https://git-scm.com/downloads/win"
   }
-  if (-not (Get-Command cloudflared -ErrorAction SilentlyContinue)) {
-    Write-Host "clodex: also install cloudflared: winget install --id Cloudflare.cloudflared"
-  }
-  Write-Host "clodex: next, run: clodex setup --hostname clodex-mcp.<your-domain> --email <you@example.com>"
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
+# Hand off to setup.
+if (-not $env:CLODEX_NO_SETUP -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+  $answer = Read-Host "clodex: run 'clodex setup' now to connect claude.ai? [Y/n]"
+  if ($answer -eq '' -or $answer -match '^(y|yes)$') {
+    & (Join-Path $binDir 'clodex.exe') setup
+    return
+  }
+}
+Write-Host "clodex: next, run: clodex setup"

@@ -1,6 +1,7 @@
-//! The clodex runtime: MCP server, Liveboard, tunnel connector, TTL and
-//! shutdown, all owned by one long-lived process (`clodex serve`, started in
-//! the background by `clodex start`).
+//! The clodex runtime: MCP server, relay link, Liveboard, TTL and shutdown,
+//! all owned by one long-lived process (`clodex serve`, started in the
+//! background by `clodex start`). It listens only on loopback, for the
+//! Liveboard; claude.ai reaches it through the outbound relay link.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -13,25 +14,32 @@ use serde_json::json;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::access::AccessVerifier;
 use crate::config::Config;
 use crate::duration::now_ms;
 use crate::history::{History, RuntimeRecord};
 use crate::liveboard::{LiveboardState, build_liveboard_app};
-use crate::mcp::{build_mcp_app, require_loopback};
+use crate::mcp::McpServer;
 use crate::paths::{Paths, canonical_path};
 use crate::recorder::{Recorder, new_id, new_secret};
 use crate::redact::Redactor;
+use crate::relay::link::{LinkSpec, LinkState, LinkStatus};
 use crate::runtime_file::RuntimeFile;
 use crate::shell::Shell;
 use crate::tools::Engine;
-use crate::tunnel::{TunnelSpec, TunnelState, TunnelStatus};
 
 pub struct ServeOptions {
     pub start_dir: PathBuf,
     pub ttl: Option<Duration>,
-    /// The tunnel connector to supervise. Tests run without one.
-    pub tunnel: Option<TunnelSpec>,
+    /// The relay to link to (its URL). Tests may run without one.
+    pub relay_url: Option<String>,
+}
+
+/// Refuse anything but a loopback bind: the Liveboard is local only.
+pub fn require_loopback(addr: &SocketAddr) -> Result<()> {
+    if !addr.ip().is_loopback() {
+        bail!("refusing to bind {addr}: clodex only listens on loopback (127.0.0.1 / ::1)");
+    }
+    Ok(())
 }
 
 /// Handle for a runtime started with [`start_runtime`].
@@ -39,6 +47,8 @@ pub struct Runtime {
     pub runtime_file: RuntimeFile,
     pub shutdown: CancellationToken,
     pub engine: Arc<Engine>,
+    /// The in-process MCP server the relay link feeds.
+    pub mcp: McpServer,
     done: tokio::task::JoinHandle<Result<String>>,
 }
 
@@ -50,13 +60,8 @@ impl Runtime {
 }
 
 /// Run until stopped (control API, signal or TTL).
-pub async fn serve(
-    paths: Paths,
-    config: Config,
-    verifier: Arc<AccessVerifier>,
-    options: ServeOptions,
-) -> Result<String> {
-    let runtime = start_runtime(paths, config, verifier, options).await?;
+pub async fn serve(paths: Paths, config: Config, options: ServeOptions) -> Result<String> {
+    let runtime = start_runtime(paths, config, options).await?;
     let shutdown = runtime.shutdown.clone();
     tokio::spawn(async move {
         wait_for_signal().await;
@@ -83,12 +88,7 @@ async fn wait_for_signal() {
     }
 }
 
-pub async fn start_runtime(
-    paths: Paths,
-    config: Config,
-    verifier: Arc<AccessVerifier>,
-    options: ServeOptions,
-) -> Result<Runtime> {
+pub async fn start_runtime(paths: Paths, config: Config, options: ServeOptions) -> Result<Runtime> {
     paths.ensure()?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -108,18 +108,8 @@ pub async fn start_runtime(
         bail!("{} is not a directory", start_dir.display());
     }
 
-    let mcp_addr: SocketAddr = ([127, 0, 0, 1], config.mcp_port).into();
     let liveboard_addr: SocketAddr = ([127, 0, 0, 1], config.liveboard_port).into();
-    require_loopback(&mcp_addr)?;
     require_loopback(&liveboard_addr)?;
-    let mcp_listener = tokio::net::TcpListener::bind(mcp_addr)
-        .await
-        .with_context(|| {
-            format!(
-                "bind {mcp_addr} (is another program using port {}?)",
-                config.mcp_port
-            )
-        })?;
     let liveboard_listener = tokio::net::TcpListener::bind(liveboard_addr)
         .await
         .with_context(|| {
@@ -154,8 +144,10 @@ pub async fn start_runtime(
 
     let redactor = Redactor::new();
     redactor.add_secret(&control_token);
-    if let Some(tunnel) = &options.tunnel {
-        redactor.add_secret(&tunnel.token);
+    if options.relay_url.is_some()
+        && let Ok(Some(secret)) = crate::relay::load_secret(&paths)
+    {
+        redactor.add_secret(&secret);
     }
     let recorder = Recorder::new(runtime_id.clone(), Some(history.clone()), redactor);
     let shell = Shell::detect().map_err(|e| e.to_string());
@@ -167,12 +159,20 @@ pub async fn start_runtime(
 
     let shutdown = CancellationToken::new();
     let stop_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let tunnel_rx = match options.tunnel {
-        Some(spec) => crate::tunnel::supervise(spec, shutdown.child_token()),
+    let mcp = McpServer::new(engine.clone());
+    let link_rx = match options.relay_url {
+        Some(relay_url) => crate::relay::link::supervise(
+            LinkSpec {
+                relay_url,
+                paths: paths.clone(),
+                server: mcp.clone(),
+            },
+            shutdown.child_token(),
+        ),
         None => {
-            watch::channel(TunnelStatus::new(
-                TunnelState::Stopped,
-                "no tunnel (test runtime)",
+            watch::channel(LinkStatus::new(
+                LinkState::Stopped,
+                "no relay (test runtime)",
             ))
             .1
         }
@@ -185,8 +185,6 @@ pub async fn start_runtime(
         started_at,
         expires_at,
         start_dir: start_dir.to_string_lossy().into_owned(),
-        public_host: config.public_host.clone(),
-        mcp_port: config.mcp_port,
         liveboard_port: config.liveboard_port,
         control_token: control_token.clone(),
     };
@@ -198,26 +196,18 @@ pub async fn start_runtime(
         "expires_at": expires_at,
         "start_dir": runtime_file.start_dir,
         "public_url": config.mcp_url(),
-        "mcp_port": config.mcp_port,
     });
     let live_state = LiveboardState::new(
         engine.clone(),
         config.liveboard_port,
         control_token,
         public_state,
-        tunnel_rx,
+        link_rx,
         shutdown.clone(),
         stop_reason.clone(),
     );
 
-    let mcp_app = build_mcp_app(engine.clone(), verifier, &config.public_host);
     let liveboard_app = build_liveboard_app(live_state);
-    let mcp_shutdown = shutdown.clone();
-    let mcp_server = tokio::spawn(async move {
-        axum::serve(mcp_listener, mcp_app)
-            .with_graceful_shutdown(async move { mcp_shutdown.cancelled().await })
-            .await
-    });
     let lb_shutdown = shutdown.clone();
     let liveboard_server = tokio::spawn(async move {
         axum::serve(liveboard_listener, liveboard_app)
@@ -252,7 +242,7 @@ pub async fn start_runtime(
 
     runtime_file.write(&paths)?;
     tracing::info!(
-        %runtime_id, mcp = %mcp_addr, liveboard = %liveboard_addr, start_dir = %start_dir.display(),
+        %runtime_id, liveboard = %liveboard_addr, start_dir = %start_dir.display(),
         "clodex running"
     );
 
@@ -270,11 +260,7 @@ pub async fn start_runtime(
             .unwrap_or_else(|| "stopped by signal".to_owned());
         tracing::info!(%reason, "stopping");
         done_engine.shutdown().await;
-        let _ = tokio::time::timeout(Duration::from_secs(10), async {
-            let _ = mcp_server.await;
-            let _ = liveboard_server.await;
-        })
-        .await;
+        let _ = tokio::time::timeout(Duration::from_secs(10), liveboard_server).await;
         history.stop_runtime(&done_runtime_id, now_ms(), &reason)?;
         RuntimeFile::remove(&done_paths);
         tracing::info!(%reason, "stopped");
@@ -285,6 +271,7 @@ pub async fn start_runtime(
         runtime_file,
         shutdown,
         engine,
+        mcp,
         done,
     })
 }

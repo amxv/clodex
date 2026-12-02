@@ -76,7 +76,6 @@ function fileChange(id: number, agentId: string): PresentationRecord {
         operation: 'edited',
         path: `/repo/src/file_${id}.rs`,
         old_path: null,
-        write_mode: null,
         added: 1,
         removed: 0,
         diff_truncated: false,

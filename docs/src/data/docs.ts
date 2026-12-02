@@ -2,7 +2,7 @@ export const siteConfig = {
   name: "clodex",
   strapline: "claude.ai on your own computer",
   description:
-    "Documentation for clodex: Claude Code style Bash, Read, Edit and Write tools for claude.ai on your own Mac, Linux or Windows machine, through Cloudflare Tunnel and Access, with a live Liveboard and durable history.",
+    "Documentation for clodex: Claude Code style Bash, Read and Edit tools for claude.ai on your own Mac, Linux or Windows machine, through a relay in your own free Cloudflare account, with a live Liveboard and durable history.",
   repoUrl: "https://github.com/amxv/clodex",
   accentColor: "#c15f3c",
   accentColorDark: "#d97757",
@@ -10,7 +10,7 @@ export const siteConfig = {
     {
       title: "clodex",
       text:
-        "claude.ai on your own computer: Claude Code style tools through a Cloudflare named Tunnel and Access, with a Liveboard and durable history."
+        "claude.ai on your own computer: Claude Code style tools through your own relay, with a Liveboard and durable history."
     },
     {
       title: "What this site covers",

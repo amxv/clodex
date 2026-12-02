@@ -4,7 +4,7 @@ version = "0.1.1"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
-description = "Give claude.ai Claude Code style tools (Bash, Read, Edit, Write) on your own computer"
+description = "Give claude.ai Claude Code style tools (Bash, Read, Edit) on your own computer"
 repository = "https://github.com/amxv/clodex"
 
 [[bin]]
@@ -17,11 +17,11 @@ axum = "0.8"
 base64 = "0.22"
 clap = { version = "4.5", features = ["derive", "env"] }
 fs2 = "0.4"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 http = "1"
-jsonwebtoken = "9.3"
 rand = "0.9"
 regex = "1.11"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 rpassword = "7.4"
 rmcp = { version = "3.12", features = [
     "server",
@@ -37,6 +37,7 @@ sha2 = "0.10"
 similar = "2.7"
 tokio = { version = "1.44", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 tokio-util = "0.7"
 toml = "0.9"
 tracing = "0.1"
@@ -46,9 +47,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 libc = "0.2"
 
 [dev-dependencies]
-http-body-util = "0.1"
+axum = { version = "0.8", features = ["ws"] }
 tempfile = "3.14"
-tower = { version = "0.5", features = ["util"] }
 
 [profile.dev]
 debug = "line-tables-only"

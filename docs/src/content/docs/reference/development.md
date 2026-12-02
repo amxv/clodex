@@ -5,7 +5,7 @@ order: 4
 category: Reference
 ---
 
-The repository holds the Rust runtime (`src/`), the SolidJS Liveboard (`liveboard/`, ported from Zodex and embedded into the binary by `build.rs`), the Swift menu bar app (`apps/menubar/`) and this site (`docs/`).
+The repository holds the Rust runtime (`src/`), the relay Worker (`relay/`, plain JavaScript modules that `clodex setup` uploads as they are; `build.rs` is not involved, `src/relay/mod.rs` embeds them with `include_str!`), the SolidJS Liveboard (`liveboard/`, ported from Zodex and embedded into the binary by `build.rs`), the Swift menu bar app (`apps/menubar/`) and this site (`docs/`).
 
 The maintainer builds and checks on a [boatparty](https://boat.dev) Linux sandbox and in GitHub Actions, with the commands below. Without boatparty, run the same steps directly: `cd liveboard && bun install && bun run check`, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` from the repository root.
 
@@ -36,7 +36,9 @@ After `cargo build --release`, `scripts/package.sh <target>` runs the binary, pa
 
 To rehearse a release without publishing, run the workflow by hand (`gh workflow run release.yml --ref <branch>`). It builds, tests and packages every target and uploads the archives and `SHA256SUMS` as the `dist` artifact, and skips the publish job.
 
-`tests/fixtures/test-signing-key.pem` is a throwaway RSA key used only to sign test JWTs.
+## The relay Worker
+
+`relay/worker.js` is the entry Worker; it stays thin and hands state to the `Relay` Durable Object in `relay/relay.js`, which holds the device link and runs the OAuth endpoints in `relay/oauth.js`. Keep every route well under the Workers Free plan's 10 ms CPU per request: no bundled libraries, and MCP bodies pass through as bytes without being parsed. `RELAY_PROTOCOL` in `relay/relay.js` and `src/relay/mod.rs` must match (a unit test checks); bump it when the device link or device API changes incompatibly. `tests/relay.rs` runs the device link against a stand-in relay on loopback. To try a Worker change for real, run `clodex setup` with an isolated `CLODEX_HOME` and a test Cloudflare account, and delete the test Worker afterwards.
 
 ## Docs site
 

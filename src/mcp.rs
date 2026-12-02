@@ -1,95 +1,194 @@
-//! The loopback MCP endpoint behind the Cloudflare Tunnel. Every request, on
-//! every path, must carry a valid Cloudflare Access assertion.
+//! The MCP server, run in process: the relay passes each claude.ai request
+//! through the device link as raw bytes, and clodex answers it here with
+//! rmcp's streamable HTTP handler. Nothing listens on a network port; the
+//! only way in is the authenticated link that clodex opens to its relay.
 
-use std::net::SocketAddr;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{Result, bail};
-use axum::Router;
-use axum::extract::{Request, State};
-use axum::http::StatusCode;
-use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use anyhow::{Context, Result, bail};
+use axum::body::Body;
+use rmcp::model::ProtocolVersion;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
+use serde_json::{Value, json};
 
-use crate::access::{ASSERTION_HEADER, AccessVerifier};
 use crate::tools::Engine;
 use crate::tools::service::ClodexTools;
 
-/// Refuse anything but a loopback bind: the tunnel connector is the only way in.
-pub fn require_loopback(addr: &SocketAddr) -> Result<()> {
-    if !addr.ip().is_loopback() {
-        bail!("refusing to bind {addr}: clodex only listens on loopback (127.0.0.1 / ::1)");
+/// Largest MCP request body accepted (the relay enforces the same limit).
+pub const MAX_REQUEST_BYTES: usize = 4 * 1024 * 1024;
+/// Replies larger than this are refused rather than sent over the link.
+const MAX_REPLY_BYTES: usize = 24 * 1024 * 1024;
+
+/// One MCP HTTP exchange, as carried over the device link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpReply {
+    pub status: u16,
+    pub content_type: String,
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone)]
+pub struct McpServer {
+    service: StreamableHttpService<ClodexTools, LocalSessionManager>,
+}
+
+impl McpServer {
+    pub fn new(engine: Arc<Engine>) -> Self {
+        // claude.ai speaks stateless MCP (protocol 2026-07-28): no session ids,
+        // plain JSON responses. There is no listener, so the Host check that
+        // guards against DNS rebinding does not apply.
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(MAX_REQUEST_BYTES)
+            .disable_allowed_hosts();
+        let service = StreamableHttpService::new(
+            move || Ok(ClodexTools::new(engine.clone())),
+            LocalSessionManager::default().into(),
+            config,
+        );
+        Self { service }
     }
-    Ok(())
-}
 
-pub fn build_mcp_app(
-    engine: Arc<Engine>,
-    verifier: Arc<AccessVerifier>,
-    public_host: &str,
-) -> Router {
-    // claude.ai speaks stateless MCP (protocol 2026-07-28): no session ids,
-    // plain JSON responses.
-    let config = StreamableHttpServerConfig::default()
-        .with_legacy_session_mode(false)
-        .with_json_response(true)
-        .with_allowed_hosts([public_host, "localhost", "127.0.0.1"]);
-    let mcp = StreamableHttpService::new(
-        move || Ok(ClodexTools::new(engine.clone())),
-        LocalSessionManager::default().into(),
-        config,
-    );
-    Router::new()
-        .route_service("/mcp", mcp)
-        .layer(middleware::from_fn_with_state(verifier, require_access))
-}
-
-/// Verify the Access JWT. Logs carry no token, cookie or request body.
-async fn require_access(
-    State(verifier): State<Arc<AccessVerifier>>,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    let started = Instant::now();
-    let method = request.method().clone();
-    let path = request.uri().path().to_owned();
-    let headers = request.headers();
-    let cf_ray = header_str(headers, "cf-ray");
-    let mcp_method = header_str(headers, "mcp-method");
-    let tool = header_str(headers, "mcp-name");
-    let client = header_str(headers, "x-anthropic-client");
-    let token = headers
-        .get(ASSERTION_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    match verifier.verify(token.as_deref()).await {
-        Ok(identity) => {
-            request.extensions_mut().insert(identity);
-            let response = next.run(request).await;
-            tracing::info!(
-                %method, %path, status = response.status().as_u16(), %mcp_method, %tool,
-                %client, %cf_ray, origin_ms = started.elapsed().as_millis() as u64,
-                "request"
-            );
-            response
-        }
-        Err(error) => {
-            tracing::warn!(%method, %path, %error, %cf_ray, "rejected");
-            (StatusCode::FORBIDDEN, format!("clodex: {error}\n")).into_response()
-        }
+    /// Answer one POST /mcp request. Logs carry no token or body.
+    pub async fn handle(&self, headers: &BTreeMap<String, String>, body: Vec<u8>) -> McpReply {
+        let started = Instant::now();
+        let reply = match self.exchange(headers, body).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "MCP request failed");
+                McpReply {
+                    status: 500,
+                    content_type: "text/plain".into(),
+                    body: b"clodex could not handle this request".to_vec(),
+                }
+            }
+        };
+        let field = |name: &str| -> String {
+            headers
+                .get(name)
+                .map_or("-", String::as_str)
+                .chars()
+                .take(80)
+                .collect()
+        };
+        tracing::info!(
+            status = reply.status, mcp_method = %field("mcp-method"), tool = %field("mcp-name"),
+            client = %field("x-anthropic-client"), cf_ray = %field("cf-ray"),
+            origin_ms = started.elapsed().as_millis() as u64,
+            "request"
+        );
+        reply
     }
-}
 
-fn header_str(headers: &http::HeaderMap, name: &str) -> String {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("-")
-        .chars()
-        .take(80)
-        .collect()
+    async fn exchange(
+        &self,
+        headers: &BTreeMap<String, String>,
+        body: Vec<u8>,
+    ) -> Result<McpReply> {
+        let mut request = http::Request::post("/mcp").header("host", "relay");
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if !headers.contains_key("content-type") {
+            request = request.header("content-type", "application/json");
+        }
+        if !headers.contains_key("accept") {
+            request = request.header("accept", "application/json, text/event-stream");
+        }
+        let request = request.body(Body::from(body)).context("build request")?;
+        let response = self.service.handle(request).await;
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/json")
+            .to_owned();
+        let body = axum::body::to_bytes(Body::new(response.into_body()), MAX_REPLY_BYTES)
+            .await
+            .context("read the MCP reply")?;
+        Ok(McpReply {
+            status,
+            content_type,
+            body: body.to_vec(),
+        })
+    }
+
+    async fn result_of(&self, headers: &[(&str, &str)], request: Value) -> Result<Value> {
+        let headers: BTreeMap<String, String> = headers
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let method = request["method"].as_str().unwrap_or("").to_owned();
+        let reply = self
+            .exchange(&headers, request.to_string().into_bytes())
+            .await?;
+        let value: Value = serde_json::from_slice(&reply.body)
+            .with_context(|| format!("{method}: reply was not JSON (HTTP {})", reply.status))?;
+        if reply.status != 200 || value.get("result").is_none() {
+            bail!("{method} failed (HTTP {}): {value}", reply.status);
+        }
+        Ok(value["result"].clone())
+    }
+
+    /// What the relay answers with while clodex is off: this server's own
+    /// replies to the handshake and tool list, for current and older clients.
+    pub async fn snapshot(&self) -> Result<Value> {
+        let modern = ProtocolVersion::LATEST.as_str().to_owned();
+        let meta = json!({
+            "io.modelcontextprotocol/protocolVersion": modern,
+            "io.modelcontextprotocol/clientInfo": {"name": "clodex-relay", "version": env!("CARGO_PKG_VERSION")},
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        let modern_headers = |method: &'static str| {
+            vec![
+                ("mcp-protocol-version", modern.as_str()),
+                ("mcp-method", method),
+            ]
+        };
+        let discover = self
+            .result_of(
+                &modern_headers("server/discover"),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}}),
+            )
+            .await?;
+        let modern_tools = self
+            .result_of(
+                &modern_headers("tools/list"),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}),
+            )
+            .await?;
+        let legacy = ProtocolVersion::LATEST_WITH_INITIALIZE.as_str();
+        let initialize = self
+            .result_of(
+                &[],
+                json!({"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {
+                    "protocolVersion": legacy, "capabilities": {},
+                    "clientInfo": {"name": "clodex-relay", "version": env!("CARGO_PKG_VERSION")},
+                }}),
+            )
+            .await?;
+        let legacy_tools = self
+            .result_of(
+                &[("mcp-protocol-version", legacy)],
+                json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}),
+            )
+            .await?;
+        let legacy_versions: Vec<&str> = ProtocolVersion::KNOWN_VERSIONS
+            .iter()
+            .map(ProtocolVersion::as_str)
+            .filter(|v| *v < ProtocolVersion::NO_INITIALIZE.as_str())
+            .collect();
+        Ok(json!({
+            "clodex_version": env!("CARGO_PKG_VERSION"),
+            "modern": {"server/discover": discover, "tools/list": modern_tools},
+            "legacy": {"initialize": initialize, "tools/list": legacy_tools},
+            "legacy_versions": legacy_versions,
+        }))
+    }
 }

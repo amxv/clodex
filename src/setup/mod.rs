@@ -1,36 +1,62 @@
-//! `clodex setup`: provision or reuse the Cloudflare side through the API.
+//! `clodex setup`: deploy (or update) the clodex relay in the user's own free
+//! Cloudflare account, then hand over to claude.ai.
 //!
-//! Idempotent. Each resource is looked up first and only changed when it
-//! differs from what clodex needs:
-//! - Access application (self-hosted, the hostname) with Managed OAuth on and
-//!   Dynamic Client Registration limited to the claude.ai callback, plus an
-//!   allow policy for the owner's email;
-//! - a remotely managed named Tunnel with ingress `hostname -> 127.0.0.1:<port>`;
-//! - a proxied CNAME `hostname -> <tunnel>.cfargotunnel.com`;
-//! - the connector token, saved owner-only in the config directory.
+//! Interactive with no required flags: it opens Cloudflare sign-up and a
+//! pre-filled API token page, reads the token with hidden input (it is used
+//! for this run only and never saved), registers a workers.dev subdomain if
+//! the account has none, deploys the embedded Worker through the REST API,
+//! uploads the tool list, and finishes by copying the connector URL, opening
+//! claude.ai's connector settings and printing a one-time pairing code.
+//!
+//! Re-running it updates the relay in place: the Worker name, device secret
+//! and every claude.ai connection are kept.
 
 pub mod cloudflare;
-pub mod plan;
+pub mod deploy;
+
+use std::io::{BufRead, IsTerminal, Write};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::config::{Config, DEFAULT_LIVEBOARD_PORT, DEFAULT_MCP_PORT, DEFAULT_RETENTION_DAYS};
-use crate::paths::{Paths, write_private_file};
+use crate::config::{Config, DEFAULT_LIVEBOARD_PORT, DEFAULT_RETENTION_DAYS};
+use crate::mcp::McpServer;
+use crate::paths::Paths;
+use crate::relay::{self, DeviceApi};
 use cloudflare::Cloudflare;
-use plan::{
-    CLAUDE_CALLBACK, DnsPlan, app_update_body, desired_ingress, dns_plan, new_app_body,
-    oauth_update, policy_allows_email,
-};
+use deploy::Target;
+
+pub const SIGN_UP_URL: &str = "https://dash.cloudflare.com/sign-up";
+/// A Cloudflare API token template with exactly one permission:
+/// Account > Workers Scripts > Edit.
+pub const TOKEN_TEMPLATE_URL: &str = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=clodex%20relay";
+pub const CLAUDE_CONNECTORS_URL: &str = "https://claude.ai/settings/connectors";
 
 pub struct SetupOptions {
-    pub hostname: String,
-    pub email: String,
-    pub tunnel_name: String,
-    pub app_name: String,
-    pub mcp_port: u16,
-    pub liveboard_port: u16,
-    pub api_token: String,
+    /// From `CLOUDFLARE_API_TOKEN` or `--api-token-stdin`; prompted for otherwise.
+    pub api_token: Option<String>,
+    pub account_id: Option<String>,
+    /// Open web pages and copy to the clipboard (off for scripted runs).
+    pub open: bool,
+}
+
+fn interactive() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+fn prompt(question: &str) -> Result<String> {
+    print!("{question}");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    Ok(line.trim().to_owned())
+}
+
+fn open(url: &str, enabled: bool) {
+    if enabled {
+        let _ = crate::lifecycle::open_browser(url);
+    }
 }
 
 fn step(message: &str) {
@@ -38,298 +64,356 @@ fn step(message: &str) {
 }
 
 pub async fn run(paths: &Paths, opts: SetupOptions) -> Result<Config> {
-    let hostname = opts
-        .hostname
-        .trim()
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    if hostname.split('.').count() < 3 {
-        bail!("use a subdomain such as clodex.example.com for --hostname");
-    }
-    let email = opts.email.trim().to_ascii_lowercase();
-    let cf = Cloudflare::new(opts.api_token)?;
     paths.ensure()?;
-    println!("Setting up clodex on {hostname} for {email}");
+    let previous = Config::load(paths).ok();
+    let legacy = Config::load_legacy(paths);
+    let interactive = interactive();
 
-    // Zone and account.
-    let (zone_id, zone_name, account_id) = find_zone(&cf, &hostname).await?;
-    step(&format!("zone {zone_name} (account {account_id})"));
+    println!(
+        "clodex connects claude.ai to this computer through a small relay that runs in your own"
+    );
+    println!("free Cloudflare account. No domain, payment card or extra software is needed.\n");
 
-    // Zero Trust organization (team domain = JWT issuer).
-    let org = cf
-        .get(&format!("/accounts/{account_id}/access/organizations"))
-        .await
-        .context("read the Zero Trust organization; open Cloudflare One once to create it")?;
-    let team_domain = org["auth_domain"]
-        .as_str()
-        .filter(|d| !d.is_empty())
-        .context("the account has no Zero Trust team domain yet; open Cloudflare One (one.dash.cloudflare.com) once to create it")?
-        .to_owned();
-    step(&format!("Zero Trust team domain {team_domain}"));
-
-    // Identity provider: only add one-time PIN when the account has no IdP at all.
-    let idps = cf
-        .get(&format!("/accounts/{account_id}/access/identity_providers"))
-        .await?;
-    if idps.as_array().is_none_or(|a| a.is_empty()) {
-        cf.post(
-            &format!("/accounts/{account_id}/access/identity_providers"),
-            &json!({"name": "Email one-time PIN", "type": "onetimepin", "config": {}}),
-        )
-        .await?;
-        step("created the email one-time PIN login method");
-    }
-
-    // Access application.
-    let apps = cf
-        .get(&format!("/accounts/{account_id}/access/apps"))
-        .await?;
-    let existing = apps.as_array().and_then(|apps| {
-        apps.iter()
-            .find(|a| {
-                a["type"] == "self_hosted"
-                    && (a["domain"].as_str() == Some(hostname.as_str())
-                        || a["self_hosted_domains"].as_array().is_some_and(|d| {
-                            d.iter().any(|x| x.as_str() == Some(hostname.as_str()))
-                        }))
-            })
-            .cloned()
-    });
-    let app = match existing {
-        Some(app) => {
-            let app_id = app["id"].as_str().context("app without id")?.to_owned();
-            if let Some(oauth) = oauth_update(&app) {
-                cf.put(
-                    &format!("/accounts/{account_id}/access/apps/{app_id}"),
-                    &app_update_body(&app, oauth),
-                )
-                .await?;
-                step(&format!(
-                    "Access app \"{}\": set Managed OAuth with DCR limited to the claude.ai callback",
-                    app["name"].as_str().unwrap_or("")
-                ));
-            } else {
-                step(&format!(
-                    "Access app \"{}\" already has Managed OAuth for claude.ai",
-                    app["name"].as_str().unwrap_or("")
-                ));
-            }
-            let policies = cf
-                .get(&format!(
-                    "/accounts/{account_id}/access/apps/{app_id}/policies"
-                ))
-                .await?;
-            if !policy_allows_email(&policies, &email) {
-                let precedence = policies.as_array().map_or(1, |p| p.len() + 1);
-                cf.post(
-                    &format!("/accounts/{account_id}/access/apps/{app_id}/policies"),
-                    &json!({
-                        "name": "Allow clodex owner", "decision": "allow", "precedence": precedence,
-                        "include": [{"email": {"email": email}}],
-                    }),
-                )
-                .await?;
-                step(&format!("added an Access policy allowing {email}"));
-            }
-            let others = plan::other_allowed(&policies, &email);
-            if !others.is_empty() {
-                println!(
-                    "    note: this Access app also lets in {}; clodex itself only accepts {email}.",
-                    others.join(", ")
+    let token = match opts.api_token.clone() {
+        Some(token) => token,
+        None => {
+            if !interactive {
+                bail!(
+                    "clodex setup needs a Cloudflare API token. Create one at {TOKEN_TEMPLATE_URL} and pass it in CLOUDFLARE_API_TOKEN or with --api-token-stdin."
                 );
             }
-            cf.get(&format!("/accounts/{account_id}/access/apps/{app_id}"))
-                .await?
-        }
-        None => {
-            let app = cf
-                .post(
-                    &format!("/accounts/{account_id}/access/apps"),
-                    &new_app_body(&opts.app_name, &hostname, &email),
-                )
-                .await?;
-            step(&format!(
-                "created Access app \"{}\" with Managed OAuth",
-                opts.app_name
-            ));
-            app
+            ask_for_token(previous.is_some(), opts.open)?
         }
     };
-    let aud = app["aud"]
-        .as_str()
-        .context("Access app has no AUD tag")?
-        .to_owned();
-    if oauth_update(&app).is_some() {
-        bail!("the Access app's OAuth settings did not take effect; check it in Cloudflare One");
-    }
+    let cf = Cloudflare::new(token)?;
 
-    // Tunnel.
-    let tunnels = cf
-        .get(&format!(
-            "/accounts/{account_id}/cfd_tunnel?name={}&is_deleted=false",
-            opts.tunnel_name
-        ))
-        .await?;
-    let tunnel = match tunnels.as_array().and_then(|t| t.first()).cloned() {
-        Some(t) => {
-            step(&format!("tunnel \"{}\" exists", opts.tunnel_name));
-            t
-        }
-        None => {
-            let t = cf
-                .post(
-                    &format!("/accounts/{account_id}/cfd_tunnel"),
-                    &json!({"name": opts.tunnel_name, "config_src": "cloudflare"}),
-                )
-                .await?;
-            step(&format!("created tunnel \"{}\"", opts.tunnel_name));
-            t
-        }
+    println!("\nSetting up the relay:");
+    let (account_id, account_name) = pick_account(
+        &cf,
+        opts.account_id.as_deref(),
+        previous.as_ref(),
+        interactive,
+    )
+    .await?;
+    step(&format!("Cloudflare account: {account_name}"));
+
+    let subdomain = match deploy::subdomain(&cf, &account_id).await? {
+        Some(subdomain) => subdomain,
+        None => register_subdomain(&cf, &account_id, &account_name, interactive).await?,
     };
-    let tunnel_id = tunnel["id"]
-        .as_str()
-        .context("tunnel without id")?
-        .to_owned();
-    if tunnel["config_src"]
-        .as_str()
-        .is_some_and(|s| s != "cloudflare")
-    {
-        bail!(
-            "tunnel \"{}\" is locally managed (config file); clodex needs a remotely managed tunnel. Pick another --tunnel-name.",
-            opts.tunnel_name
-        );
-    }
-    let service = format!("http://127.0.0.1:{}", opts.mcp_port);
-    let current = cf
-        .get(&format!(
-            "/accounts/{account_id}/cfd_tunnel/{tunnel_id}/configurations"
-        ))
-        .await
-        .unwrap_or(Value::Null);
-    match desired_ingress(&current["config"], &hostname, &service) {
-        Some(config) => {
-            cf.put(
-                &format!("/accounts/{account_id}/cfd_tunnel/{tunnel_id}/configurations"),
-                &json!({ "config": config }),
-            )
-            .await?;
-            step(&format!("tunnel ingress: {hostname} -> {service}"));
-        }
-        None => step(&format!(
-            "tunnel ingress already routes {hostname} -> {service}"
-        )),
-    }
-    let token = cf
-        .get(&format!(
-            "/accounts/{account_id}/cfd_tunnel/{tunnel_id}/token"
-        ))
-        .await?;
-    let token = token.as_str().context("tunnel token missing")?;
-    write_private_file(&paths.tunnel_token_file(), token.as_bytes())?;
+    step(&format!("workers.dev address: {subdomain}.workers.dev"));
+
+    let worker_name = previous
+        .as_ref()
+        .filter(|c| c.account_id == account_id)
+        .map(|c| c.worker_name.clone())
+        .unwrap_or_else(|| format!("clodex-{}", crate::recorder::new_id(8)));
+    let relay_url = format!("https://{worker_name}.{subdomain}.workers.dev");
+    let secret = relay::ensure_secret(paths)?;
+    let created = deploy::deploy(
+        &cf,
+        &Target {
+            account_id: &account_id,
+            worker_name: &worker_name,
+            origin: &relay_url,
+            device_secret: &secret,
+        },
+    )
+    .await?;
     step(&format!(
-        "saved the connector token to {} (owner-only)",
-        paths.tunnel_token_file().display()
+        "{} the relay Worker \"{worker_name}\"",
+        if created { "deployed" } else { "updated" }
     ));
+    drop(cf);
 
-    // DNS.
-    let target = format!("{tunnel_id}.cfargotunnel.com");
-    let records = cf
-        .get(&format!("/zones/{zone_id}/dns_records?name={hostname}"))
-        .await?;
-    match dns_plan(&records, &target) {
-        DnsPlan::Ok => step(&format!("DNS {hostname} already points at the tunnel")),
-        DnsPlan::Create => {
-            cf.post(
-                &format!("/zones/{zone_id}/dns_records"),
-                &json!({
-                    "type": "CNAME", "name": hostname, "content": target,
-                    "proxied": true, "ttl": 1, "comment": "clodex tunnel",
-                }),
-            )
-            .await?;
-            step(&format!("created DNS {hostname} -> tunnel (proxied)"));
-        }
-        DnsPlan::Proxy(record_id) => {
-            cf.patch(
-                &format!("/zones/{zone_id}/dns_records/{record_id}"),
-                &json!({"proxied": true}),
-            )
-            .await?;
-            step(&format!("turned on proxying for DNS {hostname}"));
-        }
-        DnsPlan::Conflict(what) => bail!(
-            "DNS {hostname} already exists ({what}). Remove it or choose another --hostname; clodex will not repoint it."
-        ),
-    }
+    let api = DeviceApi::new(&relay_url, secret)?;
+    let status = wait_until_online(&api).await?;
+    let snapshot = setup_snapshot(paths).await?;
+    api.upload_snapshot(&snapshot).await?;
+    step("the relay answers, and has the tool list to show while clodex is off");
 
-    let previous = Config::load(paths).ok();
     let config = Config {
-        public_host: hostname.clone(),
-        team_domain,
-        access_aud: aud,
-        allowed_email: email,
+        relay_url,
         account_id,
-        tunnel_id,
-        tunnel_name: opts.tunnel_name,
-        mcp_port: opts.mcp_port,
-        liveboard_port: opts.liveboard_port,
+        worker_name,
+        liveboard_port: previous
+            .as_ref()
+            .map(|c| c.liveboard_port)
+            .or(legacy.as_ref().and_then(|l| l.liveboard_port))
+            .unwrap_or(DEFAULT_LIVEBOARD_PORT),
         history_retention_days: previous
             .as_ref()
-            .map_or(DEFAULT_RETENTION_DAYS, |c| c.history_retention_days),
-        cloudflared: previous.and_then(|c| c.cloudflared),
+            .map(|c| c.history_retention_days)
+            .or(legacy.as_ref().and_then(|l| l.history_retention_days))
+            .unwrap_or(DEFAULT_RETENTION_DAYS),
     };
     config.save(paths)?;
     step(&format!("wrote {}", paths.config_file().display()));
-    println!();
-    println!("Done. In claude.ai: Settings > Connectors > Add custom connector");
-    println!(
-        "  URL: {}   (leave the OAuth client ID and secret empty)",
-        config.mcp_url()
-    );
-    println!(
-        "Sign-in uses Cloudflare Access; only {} is allowed.",
-        config.allowed_email
-    );
-    println!("DCR is limited to {CLAUDE_CALLBACK}.");
-    println!("Then run `clodex start` in the folder you want Claude to start in.");
+    if let Some(legacy) = &legacy {
+        retire_tunnel_setup(paths, legacy);
+    }
+
+    finish(&api, &config, status.connections, opts.open).await?;
     Ok(config)
 }
 
-async fn find_zone(cf: &Cloudflare, hostname: &str) -> Result<(String, String, String)> {
-    let labels: Vec<&str> = hostname.split('.').collect();
-    for i in 1..labels.len().saturating_sub(1) {
-        let candidate = labels[i..].join(".");
-        let zones = cf.get(&format!("/zones?name={candidate}")).await?;
-        if let Some(zone) = zones.as_array().and_then(|z| z.first()) {
-            let id = zone["id"].as_str().context("zone id")?.to_owned();
-            let account = zone["account"]["id"]
-                .as_str()
-                .context("zone account id")?
-                .to_owned();
-            return Ok((id, candidate, account));
-        }
+fn ask_for_token(rerun: bool, open_pages: bool) -> Result<String> {
+    if !rerun {
+        println!("Step 1. Sign in to Cloudflare, or create a free account:");
+        println!("        {SIGN_UP_URL}");
+        open(SIGN_UP_URL, open_pages);
+        prompt("        Press Enter once you are signed in. ")?;
+        println!();
     }
-    bail!(
-        "no Cloudflare zone found for {hostname}. The domain must be on Cloudflare and the API token needs Zone Read on it."
-    )
+    println!(
+        "{}Create an API token for clodex. This page has the one permission it needs already",
+        if rerun { "" } else { "Step 2. " }
+    );
+    println!("        filled in (Account, Workers Scripts, Edit):");
+    println!("        {TOKEN_TEMPLATE_URL}");
+    println!("        Click \"Continue to summary\", then \"Create Token\", and copy the token.");
+    open(TOKEN_TEMPLATE_URL, open_pages);
+    let token = rpassword::prompt_password(
+        "        Paste the token here (hidden; clodex uses it for this setup only and does not save it): ",
+    )?;
+    let token = token.trim().to_owned();
+    if token.is_empty() {
+        bail!("no token entered");
+    }
+    Ok(token)
 }
 
-/// Defaults for flags on a re-run: whatever the current config says.
-pub fn defaults(paths: &Paths) -> (Option<String>, Option<String>, String, u16, u16) {
-    match Config::load(paths) {
-        Ok(c) => (
-            Some(c.public_host),
-            Some(c.allowed_email),
-            c.tunnel_name,
-            c.mcp_port,
-            c.liveboard_port,
-        ),
-        Err(_) => (
-            None,
-            None,
-            "clodex".into(),
-            DEFAULT_MCP_PORT,
-            DEFAULT_LIVEBOARD_PORT,
-        ),
+async fn pick_account(
+    cf: &Cloudflare,
+    wanted: Option<&str>,
+    previous: Option<&Config>,
+    interactive: bool,
+) -> Result<(String, String)> {
+    let accounts = cf
+        .get("/accounts")
+        .await
+        .context("list Cloudflare accounts")?;
+    let accounts: Vec<(String, String)> = accounts
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            Some((
+                a["id"].as_str()?.to_owned(),
+                a["name"].as_str().unwrap_or("").to_owned(),
+            ))
+        })
+        .collect();
+    if accounts.is_empty() {
+        bail!(
+            "this API token cannot see any Cloudflare account. Create it from the link clodex setup shows."
+        );
     }
+    let preferred = wanted.or(previous.map(|c| c.account_id.as_str()));
+    if let Some(id) = preferred
+        && let Some(found) = accounts.iter().find(|(a, _)| a == id)
+    {
+        return Ok(found.clone());
+    }
+    if let Some(id) = wanted {
+        bail!("this API token has no access to account {id}");
+    }
+    if accounts.len() == 1 {
+        return Ok(accounts[0].clone());
+    }
+    if !interactive {
+        let list: Vec<String> = accounts
+            .iter()
+            .map(|(id, name)| format!("{id} ({name})"))
+            .collect();
+        bail!(
+            "this token can use several accounts; choose one with --account-id: {}",
+            list.join(", ")
+        );
+    }
+    println!("  This token can use several Cloudflare accounts:");
+    for (i, (_, name)) in accounts.iter().enumerate() {
+        println!("    {}. {name}", i + 1);
+    }
+    loop {
+        let answer = prompt("  Which one should run the relay? ")?;
+        if let Some(choice) = answer
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| accounts.get(n.wrapping_sub(1)))
+        {
+            return Ok(choice.clone());
+        }
+    }
+}
+
+async fn register_subdomain(
+    cf: &Cloudflare,
+    account_id: &str,
+    account_name: &str,
+    interactive: bool,
+) -> Result<String> {
+    let suggestion = deploy::suggest_label(account_name, &crate::recorder::new_id(4));
+    println!(
+        "  This account has no workers.dev address yet. It becomes part of the connector URL,"
+    );
+    println!(
+        "  like clodex-xxxx.<name>.workers.dev, and Cloudflare does not let you change it often."
+    );
+    loop {
+        let name = if interactive {
+            let answer = prompt(&format!("  Name to use [{suggestion}]: "))?;
+            if answer.is_empty() {
+                suggestion.clone()
+            } else {
+                answer.to_ascii_lowercase()
+            }
+        } else {
+            suggestion.clone()
+        };
+        if !deploy::valid_label(&name) {
+            println!("  Use lowercase letters, digits and hyphens (not at the start or end).");
+            continue;
+        }
+        match deploy::register_subdomain(cf, account_id, &name).await {
+            Ok(registered) => return Ok(registered),
+            Err(e) if interactive => println!("  That did not work: {e:#}\n  Try another name."),
+            Err(e) => return Err(e.context("register a workers.dev subdomain")),
+        }
+    }
+}
+
+/// A brand-new workers.dev address can take a little while to answer.
+async fn wait_until_online(api: &DeviceApi) -> Result<relay::RelayStatus> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut announced = false;
+    loop {
+        match api.status().await {
+            Ok(status)
+                if status.relay_protocol == relay::RELAY_PROTOCOL
+                    && status.relay_build == relay::build_id() =>
+            {
+                return Ok(status);
+            }
+            Ok(_) | Err(_) if Instant::now() < deadline => {
+                if !announced {
+                    step(
+                        "waiting for the relay to come online (a new address can take a minute)...",
+                    );
+                    announced = true;
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+            Ok(status) => bail!(
+                "the relay still runs an older build ({}) after the update; run `clodex setup` again in a minute",
+                status.relay_build
+            ),
+            Err(e) => return Err(e.context("the relay did not come online")),
+        }
+    }
+}
+
+/// The tool list for the relay to serve until clodex first connects.
+async fn setup_snapshot(paths: &Paths) -> Result<Value> {
+    let recorder =
+        crate::recorder::Recorder::new("setup".into(), None, crate::redact::Redactor::new());
+    let home = crate::paths::home_dir().context("no home directory")?;
+    let shell = crate::shell::Shell::detect().map_err(|e| e.to_string());
+    let prefs = crate::prefs::PreferencesStore::new(paths.liveboard_preferences());
+    let engine = crate::tools::Engine::new(recorder, home, shell, paths.tasks_dir(), prefs);
+    McpServer::new(engine).snapshot().await
+}
+
+/// Moving from 0.1.x: the local Tunnel token is no longer used. Cloudflare
+/// resources are left for the owner to remove.
+fn retire_tunnel_setup(paths: &Paths, legacy: &crate::config::LegacyConfig) {
+    let token = paths.legacy_tunnel_token_file();
+    if token.exists() && std::fs::remove_file(&token).is_ok() {
+        step(&format!("removed the old tunnel token {}", token.display()));
+    }
+    println!();
+    println!("Moved from the Cloudflare Tunnel setup to the clodex relay.");
+    if let Some(host) = &legacy.public_host {
+        println!(
+            "  The old connector (https://{host}/mcp) no longer reaches this computer. Remove it in"
+        );
+        println!(
+            "  claude.ai, and when you are ready, delete its Cloudflare Tunnel, Access application and"
+        );
+        println!(
+            "  DNS record for {host} in the Cloudflare dashboard. clodex did not change them."
+        );
+    }
+    println!("  cloudflared is no longer needed by clodex.");
+}
+
+async fn finish(
+    api: &DeviceApi,
+    config: &Config,
+    connections: u64,
+    open_pages: bool,
+) -> Result<()> {
+    let url = config.mcp_url();
+    println!();
+    println!("Connector URL: {url}");
+    if open_pages && copy_to_clipboard(&url) {
+        println!("               (copied to the clipboard)");
+    }
+    if connections > 0 {
+        println!(
+            "\nclaude.ai is already connected to this relay ({connections} connection{}); nothing else to do there.",
+            if connections == 1 { "" } else { "s" }
+        );
+        println!("To connect again from somewhere else, run `clodex pair` for a new code.");
+    } else {
+        let code = api.pair().await?;
+        println!("\nIn claude.ai, open Settings > Connectors:");
+        println!(
+            "  1. Click \"Add custom connector\". Name it clodex and paste the URL above. Leave the"
+        );
+        println!("     advanced OAuth fields empty. Click Add.");
+        println!("  2. Click Connect. On the page that opens, enter this pairing code:");
+        println!();
+        println!("       {}", code.code);
+        println!();
+        println!(
+            "     It works once, within {} minutes. `clodex pair` prints a new one.",
+            code.expires_in / 60
+        );
+        open(CLAUDE_CONNECTORS_URL, open_pages);
+    }
+    println!("\nThen run `clodex start` in the folder you want Claude to start in.");
+    Ok(())
+}
+
+/// Best effort: true when the text reached the system clipboard.
+pub fn copy_to_clipboard(text: &str) -> bool {
+    let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
+        &[("pbcopy", &[])]
+    } else if cfg!(windows) {
+        &[("clip", &[])]
+    } else {
+        &[
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+        ]
+    };
+    for (program, args) in candidates {
+        let child = std::process::Command::new(program)
+            .args(*args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else { continue };
+        let wrote = child
+            .stdin
+            .take()
+            .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+        if wrote && child.wait().is_ok_and(|s| s.success()) {
+            return true;
+        }
+    }
+    false
 }

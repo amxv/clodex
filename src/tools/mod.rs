@@ -1,4 +1,4 @@
-//! The tool engine: Claude Code style Bash, Read, Edit, Write and TaskStop,
+//! The tool engine: Claude Code style Bash, Read, Edit and TaskStop,
 //! with per-conversation state.
 //!
 //! claude.ai's MCP traffic is stateless (no MCP session), but every tool call
@@ -29,7 +29,7 @@ pub const SESSION_META_KEY: &str = "com.anthropic/session";
 /// never contain, so it cannot collide with a real conversation.
 pub const SHARED_CONVERSATION: &str = "anon";
 
-/// Hash of the full file content as last seen by Read, Edit or Write.
+/// Hash of the full file content as last seen by Read or Edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadStamp {
     pub hash: [u8; 32],

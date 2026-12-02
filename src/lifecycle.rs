@@ -87,13 +87,10 @@ pub async fn start(
     if !dir.is_dir() {
         bail!("{} is not a directory", dir.display());
     }
-    if !paths.tunnel_token_file().exists() {
-        bail!(
-            "tunnel connector token missing ({}). Run `clodex setup` again.",
-            paths.tunnel_token_file().display()
-        );
+    let secret = crate::relay::require_secret(paths)?;
+    if let Some(warning) = crate::relay::link::preflight(&config.relay_url, secret).await? {
+        eprintln!("clodex: {warning}");
     }
-    crate::tunnel::find_cloudflared(config.cloudflared.as_deref())?;
     paths.ensure()?;
     RuntimeFile::remove(paths);
 
@@ -127,20 +124,20 @@ pub async fn start(
             let state = control_get(&rt, "/control/status")
                 .await
                 .unwrap_or_default();
-            let tunnel = state["tunnel"]["state"].as_str().unwrap_or("");
-            if tunnel == "ready" {
+            let link = state["relay"]["state"].as_str().unwrap_or("");
+            if link == "connected" {
                 print_started(&rt, config);
                 return Ok(());
             }
             if !announced {
-                eprintln!("clodex: runtime up, waiting for the Cloudflare Tunnel to connect...");
+                eprintln!("clodex: runtime up, connecting to the relay...");
                 announced = true;
             }
         }
         if Instant::now() > deadline {
             eprintln!(
-                "clodex: started, but the tunnel has not connected yet. Check `clodex status` and {}",
-                paths.cloudflared_log().display()
+                "clodex: started, but the relay link has not connected yet. Check `clodex status` and {}",
+                paths.daemon_log().display()
             );
             if let Some(rt) = running(paths).await? {
                 print_started(&rt, config);
@@ -228,7 +225,9 @@ pub async fn stop(paths: &Paths) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         if running(paths).await?.is_none() && lock_is_free(paths) {
-            println!("clodex stopped. claude.ai can no longer reach this computer.");
+            println!(
+                "clodex stopped. claude.ai can no longer reach this computer; its tool calls now get a \"clodex is off\" reply."
+            );
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -266,16 +265,16 @@ pub async fn status(paths: &Paths, json: bool) -> Result<()> {
         println!("status:        stopped");
         return Ok(());
     };
-    let tunnel = &state["tunnel"];
+    let relay = &state["relay"];
     println!(
         "status:        running (pid {}, version {})",
         rt.pid, rt.version
     );
     println!("start dir:     {}", rt.start_dir);
     println!(
-        "tunnel:        {} ({})",
-        tunnel["state"].as_str().unwrap_or("?"),
-        tunnel["detail"].as_str().unwrap_or("")
+        "relay link:    {} ({})",
+        relay["state"].as_str().unwrap_or("?"),
+        relay["detail"].as_str().unwrap_or("")
     );
     println!(
         "up for:        {}",
@@ -330,7 +329,7 @@ pub async fn watch(paths: &Paths, print_only: bool) -> Result<()> {
     Ok(())
 }
 
-fn open_browser(url: &str) -> Result<()> {
+pub fn open_browser(url: &str) -> Result<()> {
     let status = if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg(url).status()
     } else if cfg!(windows) {

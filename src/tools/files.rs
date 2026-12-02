@@ -1,4 +1,4 @@
-//! Read, Edit and Write, with Claude Code's messages and read-before-edit rules.
+//! Read and Edit, with Claude Code's messages and read-before-edit rules.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -313,7 +313,7 @@ fn edit_inner(
     let current_hash = hash_bytes(&bytes);
     let Ok(original) = String::from_utf8(bytes) else {
         return Err(format!(
-            "{display} is not valid UTF-8 text, so Edit cannot change it safely. Use Write to replace the whole file, or a Bash command."
+            "{display} is not valid UTF-8 text, so Edit cannot change it safely. Use a Bash command to replace it."
         ));
     };
     if req.old_string.is_empty() {
@@ -404,75 +404,6 @@ fn snippet(updated: &str, byte_at: usize, new: &str) -> String {
     number_lines(lines.into_iter(), from + 1)
 }
 
-pub struct WriteRequest {
-    pub file_path: String,
-    pub content: String,
-}
-
-pub fn write(engine: &Arc<Engine>, conversation: &str, req: WriteRequest) -> ToolOutput {
-    let path = engine.resolve_path(conversation, &req.file_path);
-    let handle = engine.recorder.begin(
-        conversation,
-        "Write",
-        &path.to_string_lossy(),
-        None,
-        &json!({"file_path": req.file_path, "content": req.content}),
-        None,
-    );
-    let (out, diff) = match write_inner(engine, conversation, &path, &req) {
-        Ok(pair) => pair,
-        Err(message) => (ToolOutput::error(message), None),
-    };
-    let status = if out.is_error {
-        Status::Error
-    } else {
-        Status::Ok
-    };
-    handle.finish(status, Some(out.text.clone()), |inv| inv.diff = diff);
-    out
-}
-
-fn write_inner(
-    engine: &Engine,
-    conversation: &str,
-    path: &Path,
-    req: &WriteRequest,
-) -> Result<(ToolOutput, Option<String>), String> {
-    let display = path.display().to_string();
-    if path.is_dir() {
-        return Err(format!("EISDIR: {display} is a directory, not a file."));
-    }
-    if !path.exists() {
-        write_file(path, &req.content)?;
-        engine.record_read(conversation, path, stamp_of(&req.content));
-        return Ok((
-            ToolOutput::ok(format!("File created successfully at: {display}")),
-            Some(unified_diff(&display, "", &req.content)),
-        ));
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("Error reading {display}: {e}"))?;
-    let stamp = match engine.read_stamp(conversation, path) {
-        Some(stamp) if !stamp.partial => stamp,
-        _ => return Err(NOT_READ.to_owned()),
-    };
-    if stamp.hash != hash_bytes(&bytes) {
-        return Err(MODIFIED_SINCE_READ.to_owned());
-    }
-    let old = String::from_utf8(bytes);
-    if old.is_err() && req.content.contains('\u{FFFD}') {
-        return Err("The new content contains U+FFFD replacement characters from reading a non-UTF-8 file; writing it would corrupt the file. Write the intended text instead.".to_owned());
-    }
-    write_file(path, &req.content)?;
-    engine.record_read(conversation, path, stamp_of(&req.content));
-    let diff = old
-        .ok()
-        .map(|old| unified_diff(&display, &old, &req.content));
-    Ok((
-        ToolOutput::ok(format!("The file {display} has been updated successfully.")),
-        diff,
-    ))
-}
-
 fn stamp_of(content: &str) -> ReadStamp {
     ReadStamp {
         hash: hash_bytes(content.as_bytes()),
@@ -480,7 +411,7 @@ fn stamp_of(content: &str) -> ReadStamp {
     }
 }
 
-/// Write in place (like Claude Code), so symlinks, hard links, ownership and
+/// Write a file in place (like Claude Code), so symlinks, hard links, ownership and
 /// permissions of an existing file are kept. Parent directories are created.
 fn write_file(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent()

@@ -151,15 +151,6 @@
   opacity: 0.45;
 }
 
-.diff-write-mode {
-  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  padding: 2px 9px;
-  background: color-mix(in srgb, var(--surface-hover) 55%, transparent);
-  color: var(--faint);
-  font-size: 8px;
-  text-transform: capitalize;
-}
-
 .diff-loading {
   border-top: 1px solid var(--border);
   padding: 8px 10px;

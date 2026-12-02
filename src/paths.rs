@@ -1,6 +1,6 @@
 //! Where clodex keeps its files.
 //!
-//! - Config (settings and the tunnel connector token): `~/.config/clodex` on
+//! - Config (settings and the relay device secret): `~/.config/clodex` on
 //!   macOS and Linux (or `$XDG_CONFIG_HOME/clodex`), `%APPDATA%\clodex` on Windows.
 //! - State (runtime file, logs, history database, background command output):
 //!   `~/.local/state/clodex` on macOS and Linux (or `$XDG_STATE_HOME/clodex`),
@@ -45,7 +45,12 @@ impl Paths {
     pub fn config_file(&self) -> PathBuf {
         self.config_dir.join("config.toml")
     }
-    pub fn tunnel_token_file(&self) -> PathBuf {
+    /// The secret clodex uses to open its link to the relay (owner-only).
+    pub fn relay_secret_file(&self) -> PathBuf {
+        self.config_dir.join("relay.secret")
+    }
+    /// The Cloudflare Tunnel connector token of clodex 0.1.x; setup removes it.
+    pub fn legacy_tunnel_token_file(&self) -> PathBuf {
         self.config_dir.join("tunnel.token")
     }
     pub fn runtime_file(&self) -> PathBuf {
@@ -56,9 +61,6 @@ impl Paths {
     }
     pub fn daemon_log(&self) -> PathBuf {
         self.state_dir.join("daemon.log")
-    }
-    pub fn cloudflared_log(&self) -> PathBuf {
-        self.state_dir.join("cloudflared.log")
     }
     pub fn history_db(&self) -> PathBuf {
         self.state_dir.join("history.sqlite3")

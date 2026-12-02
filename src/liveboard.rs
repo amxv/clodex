@@ -1,5 +1,5 @@
-//! Loopback-only Liveboard and control API (never reachable through the tunnel:
-//! it listens on its own port, which the tunnel ingress does not route to).
+//! Loopback-only Liveboard and control API (never reachable through the relay:
+//! the relay link only carries MCP requests to the in-process MCP server).
 //!
 //! - Browser routes need a session cookie obtained from a one-time login code
 //!   (`clodex watch` asks for one with the control token). The session secret
@@ -26,8 +26,8 @@ use tokio_util::sync::CancellationToken;
 use crate::duration::now_ms;
 use crate::observer;
 use crate::recorder::new_secret;
+use crate::relay::link::LinkStatus;
 use crate::tools::Engine;
-use crate::tunnel::TunnelStatus;
 
 /// The built Liveboard (`liveboard/dist`), embedded by build.rs.
 mod assets {
@@ -41,7 +41,7 @@ pub struct LiveboardState {
     pub port: u16,
     pub control_token: String,
     pub runtime: serde_json::Value,
-    pub tunnel: watch::Receiver<TunnelStatus>,
+    pub link: watch::Receiver<LinkStatus>,
     pub shutdown: CancellationToken,
     pub stop_reason: Arc<Mutex<Option<String>>>,
     session_secret: String,
@@ -54,7 +54,7 @@ impl LiveboardState {
         port: u16,
         control_token: String,
         runtime: serde_json::Value,
-        tunnel: watch::Receiver<TunnelStatus>,
+        link: watch::Receiver<LinkStatus>,
         shutdown: CancellationToken,
         stop_reason: Arc<Mutex<Option<String>>>,
     ) -> Arc<Self> {
@@ -63,7 +63,7 @@ impl LiveboardState {
             port,
             control_token,
             runtime,
-            tunnel,
+            link,
             shutdown,
             stop_reason,
             session_secret: new_secret(),
@@ -85,7 +85,7 @@ impl LiveboardState {
             .collect();
         let mut state = self.runtime.clone();
         state["now"] = json!(now_ms());
-        state["tunnel"] = serde_json::to_value(&*self.tunnel.borrow()).unwrap_or_default();
+        state["relay"] = serde_json::to_value(&*self.link.borrow()).unwrap_or_default();
         state["background_tasks"] = json!(tasks);
         state
     }

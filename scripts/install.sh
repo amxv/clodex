@@ -4,6 +4,7 @@
 # Environment:
 #   CLODEX_VERSION   release tag to install (default: latest), e.g. v0.1.0
 #   CLODEX_BIN_DIR   install directory (default: ~/.local/bin, or /usr/local/bin as root)
+#   CLODEX_NO_SETUP  set to skip the offer to run `clodex setup` at the end
 set -eu
 
 repo="amxv/clodex"
@@ -73,7 +74,13 @@ case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) echo "clodex: add $bin_dir to your PATH, e.g. export PATH=\"$bin_dir:\$PATH\"" ;;
 esac
-if ! command -v cloudflared >/dev/null 2>&1; then
-  echo "clodex: also install cloudflared (macOS: brew install cloudflared; Linux: https://pkg.cloudflare.com/)"
+# Hand off to setup. Under `curl | sh` stdin is the script, so ask on the terminal.
+if [ -z "${CLODEX_NO_SETUP:-}" ] && (: </dev/tty) 2>/dev/null; then
+  printf 'clodex: run `clodex setup` now to connect claude.ai? [Y/n] ' >/dev/tty
+  answer=""
+  read -r answer </dev/tty || answer="n"
+  case "$answer" in
+    "" | y | Y | yes | Yes) exec "$bin_dir/clodex" setup </dev/tty ;;
+  esac
 fi
-echo "clodex: next, run: clodex setup --hostname clodex-mcp.<your-domain> --email <you@example.com>"
+echo "clodex: next, run: clodex setup"

@@ -57,6 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var connectorItem = menuItem(
         "Copy Connector URL", action: #selector(copyConnectorURL), symbol: "link"
     )
+    private lazy var pairItem = menuItem(
+        "Connect claude.ai…", action: #selector(showPairingCode), symbol: "person.badge.key"
+    )
     private lazy var versionItem: NSMenuItem = {
         let version = Bundle.main.object(forInfoDictionaryKey: "ClodexVersion") as? String ?? "unknown"
         return infoItem("clodex v\(version)", symbol: "info.circle")
@@ -73,7 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let button = statusItem.button {
             button.title = "C"
             button.font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-            button.toolTip = "clodex"
+            // No hover tooltip; VoiceOver still announces the item as clodex.
+            button.setAccessibilityLabel("clodex")
         }
         menu.delegate = self
         menu.autoenablesItems = false
@@ -84,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(stopItem)
         menu.addItem(liveboardItem)
         menu.addItem(copyLiveboardItem)
+        menu.addItem(.separator())
+        menu.addItem(pairItem)
         menu.addItem(.separator())
         let configure = NSMenu(title: "Configure")
         configure.autoenablesItems = false
@@ -167,13 +173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             setSymbol("exclamationmark.triangle", on: statusLine, description: "Not set up")
         } else if status.running {
             var parts = ["clodex is running"]
-            if let tunnel = status.tunnelState { parts.append("tunnel \(tunnel)") }
+            if let relay = status.relayState, relay != "connected" { parts.append("relay \(relay)") }
             if let left = status.ttlRemaining { parts.append("stops in \(left)") }
             if status.backgroundTasks > 0 {
                 parts.append("\(status.backgroundTasks) background task\(status.backgroundTasks == 1 ? "" : "s")")
             }
             statusLine.title = parts.joined(separator: " · ")
-            setSymbol(status.tunnelState == "ready" ? "circle.fill" : "circle.dotted",
+            setSymbol(status.relayState == "connected" ? "circle.fill" : "circle.dotted",
                       on: statusLine, description: "Running")
         } else {
             statusLine.title = "clodex is stopped"
@@ -190,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         liveboardItem.isEnabled = status.running
         copyLiveboardItem.isEnabled = status.running
         connectorItem.isEnabled = status.connectorURL != nil
+        pairItem.isEnabled = status.configured
         statusLine.toolTip = status.running ? status.startDir.map { "Started in \(displayPath($0))" } : nil
     }
 
@@ -310,6 +317,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let url = status.connectorURL ?? clodex.status().connectorURL else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
+    }
+
+    /// A one-time code to type into claude.ai's Connect page (works while clodex is stopped too).
+    @objc private func showPairingCode() {
+        clodex.runAsync(["pair", "--json"]) { [weak self] result in
+            guard let self else { return }
+            guard result.succeeded, let data = result.output.data(using: .utf8),
+                  let pairing = try? JSONDecoder().decode(PairingCode.self, from: data)
+            else {
+                self.showError("Could not get a pairing code", detail: result.trimmed)
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(pairing.code, forType: .string)
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "Pairing code: \(pairing.code)"
+            alert.informativeText = "Copied to the clipboard. In claude.ai, open Settings > Connectors, click Connect on the clodex connector (\(pairing.connector_url)) and enter this code. It works once, within \(pairing.expires_in / 60) minutes."
+            alert.addButton(withTitle: "Open claude.ai Connectors")
+            alert.addButton(withTitle: "Done")
+            if alert.runModal() == .alertFirstButtonReturn,
+               let url = URL(string: "https://claude.ai/settings/connectors") {
+                NSWorkspace.shared.open(url)
+            }
+        }
     }
 
     @objc private func changeStartFolder() {

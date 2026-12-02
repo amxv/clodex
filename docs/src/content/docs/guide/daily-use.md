@@ -8,8 +8,8 @@ summary: "The everyday commands, how time limits work, and where history lives."
 
 ```bash
 cd ~/code/my-project
-clodex start --ttl 4h   # runs in the background; returns once the tunnel is connected
-clodex status           # running? tunnel? time left? background tasks?
+clodex start --ttl 4h   # runs in the background; returns once it is connected to the relay
+clodex status           # running? relay link? time left? background tasks?
 clodex watch            # open the Liveboard
 clodex stop             # turn access off and stop everything clodex started
 ```
@@ -22,7 +22,9 @@ clodex stop             # turn access off and stop everything clodex started
 
 ## Stop
 
-`clodex stop` stops the tunnel connector and kills every command clodex started, including background tasks, then returns once the process has exited. It is safe to run when clodex is already stopped.
+`clodex stop` closes the link to the relay and kills every command clodex started, including background tasks, then returns once the process has exited. It is safe to run when clodex is already stopped.
+
+claude.ai stays connected while clodex is stopped: the connector still looks healthy and lists its tools, and a tool call answers that clodex is off. The next call after `clodex start` works without reconnecting.
 
 ## In claude.ai
 

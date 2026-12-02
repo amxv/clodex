@@ -77,7 +77,6 @@ function fileRecord(
         operation: 'edited',
         path: `/repo/file-${id}.ts`,
         old_path: null,
-        write_mode: null,
         added: 1,
         removed: 1,
         diff_truncated: false,
