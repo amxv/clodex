@@ -11,21 +11,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var preferences: LoginPreferences?
     private var commandInFlight = false
     private var pollTimer: Timer?
+    private var statusRefreshInFlight = false
 
-    private static let ttlChoices: [(String, String)] = [
-        ("1 Hour", "1h"), ("4 Hours", "4h"), ("8 Hours", "8h"), ("1 Day", "1d"),
+    /// Status refresh cadence while the menu is closed and while it is open.
+    private static let idlePollInterval: TimeInterval = 15
+    private static let openPollInterval: TimeInterval = 2
+
+    private static let ttlChoices: [(title: String, ttl: String, symbol: String)] = [
+        ("1 Hour", "1h", "clock"), ("4 Hours", "4h", "clock"), ("8 Hours", "8h", "clock"),
+        ("1 Day", "1d", "calendar"),
     ]
 
     private lazy var statusLine = infoItem("clodex is stopped", symbol: "circle")
     private lazy var startItem = menuItem("Start clodex", action: #selector(start), symbol: "play.fill")
     private lazy var startWithTTLItem: NSMenuItem = {
         let item = NSMenuItem(title: "Start with Time Limit", action: nil, keyEquivalent: "")
-        item.image = symbol("timer", description: "Time limit")
+        setSymbol("timer", on: item)
         let submenu = NSMenu()
         submenu.autoenablesItems = false
         for (index, choice) in Self.ttlChoices.enumerated() {
-            let entry = NSMenuItem(title: choice.0, action: #selector(startWithTTL(_:)), keyEquivalent: "")
-            entry.target = self
+            let entry = menuItem(choice.title, action: #selector(startWithTTL(_:)), symbol: choice.symbol)
             entry.tag = index
             submenu.addItem(entry)
         }
@@ -33,26 +38,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }()
     private lazy var stopItem = menuItem("Stop clodex", action: #selector(stop), symbol: "stop.fill")
-    private lazy var liveboardItem = menuItem("Open Liveboard", action: #selector(openLiveboard), symbol: "arrow.up.right")
+    private lazy var liveboardItem = menuItem(
+        "Open Liveboard", action: #selector(openLiveboard), symbol: "arrow.up.forward.app"
+    )
     private lazy var copyLiveboardItem = menuItem(
         "Copy Liveboard Link", action: #selector(copyLiveboardLink), symbol: "doc.on.doc"
     )
-    private lazy var startFolderItem = infoItem("Start Folder: ~", symbol: "folder.fill")
+    private lazy var startFolderItem = infoItem("Start Folder: ~", symbol: "folder")
     private lazy var changeFolderItem = menuItem(
         "Change Start Folder…", action: #selector(changeStartFolder), symbol: "folder.badge.gearshape"
     )
-    private lazy var launchAtLoginItem = menuItem("Launch Menu Bar at Login", action: #selector(toggleLaunchAtLogin))
+    private lazy var launchAtLoginItem = menuItem(
+        "Launch Menu Bar at Login", action: #selector(toggleLaunchAtLogin), symbol: "menubar.rectangle"
+    )
     private lazy var launchTunnelAtLoginItem = menuItem(
-        "Start clodex at Login", action: #selector(toggleLaunchTunnelAtLogin)
+        "Start clodex at Login", action: #selector(toggleLaunchTunnelAtLogin), symbol: "play.circle"
     )
     private lazy var connectorItem = menuItem(
         "Copy Connector URL", action: #selector(copyConnectorURL), symbol: "link"
     )
     private lazy var versionItem: NSMenuItem = {
         let version = Bundle.main.object(forInfoDictionaryKey: "ClodexVersion") as? String ?? "unknown"
-        return infoItem("clodex v\(version)")
+        return infoItem("clodex v\(version)", symbol: "info.circle")
     }()
-    private lazy var quitItem = menuItem("Quit Menu Bar", action: #selector(quit))
+    private lazy var quitItem = menuItem("Quit Menu Bar", action: #selector(quit), symbol: "power")
 
     init(clodex: Clodex) {
         self.clodex = clodex
@@ -87,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configure.addItem(connectorItem)
         configure.addItem(versionItem)
         let configureItem = NSMenuItem(title: "Configure", action: nil, keyEquivalent: "")
-        configureItem.image = symbol("gearshape", description: "Configure clodex")
+        setSymbol("gearshape", on: configureItem)
         configureItem.submenu = configure
         menu.addItem(configureItem)
         menu.addItem(.separator())
@@ -103,29 +112,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 DispatchQueue.main.async { self.beginStart(folder: folder, ttl: nil, showFailure: false) }
             }
         }
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            self?.refreshStatusAsync()
-        }
+        schedulePolling(every: Self.idlePollInterval)
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        guard menu === self.menu else { return }
         copyLiveboardItem.title = "Copy Liveboard Link"
         refreshPreferences()
         launchAtLoginItem.state = launchAtLoginEnabled() ? .on : .off
         if !commandInFlight {
             apply(clodex.status())
         }
+        // Starts, stops and TTL expiry can happen from the CLI while the menu is open.
+        schedulePolling(every: Self.openPollInterval)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === self.menu else { return }
+        schedulePolling(every: Self.idlePollInterval)
+    }
+
+    /// Poll in the common run loop modes so the timer also fires while the menu is tracking.
+    private func schedulePolling(every interval: TimeInterval) {
+        pollTimer?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            self?.refreshStatusAsync()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
     }
 
     // MARK: - Status
 
     private func refreshStatusAsync() {
-        guard !commandInFlight else { return }
+        guard !commandInFlight, !statusRefreshInFlight else { return }
+        statusRefreshInFlight = true
         let clodex = self.clodex
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let status = clodex.status()
             DispatchQueue.main.async {
-                guard let self, !self.commandInFlight else { return }
+                guard let self else { return }
+                self.statusRefreshInFlight = false
+                guard !self.commandInFlight else { return }
                 self.apply(status)
             }
         }
@@ -136,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.appearsDisabled = !status.running
         if !status.configured {
             statusLine.title = "Not set up: run `clodex setup`"
-            statusLine.image = symbol("exclamationmark.triangle", description: "Not set up")
+            setSymbol("exclamationmark.triangle", on: statusLine, description: "Not set up")
         } else if status.running {
             var parts = ["clodex is running"]
             if let tunnel = status.tunnelState { parts.append("tunnel \(tunnel)") }
@@ -145,23 +173,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 parts.append("\(status.backgroundTasks) background task\(status.backgroundTasks == 1 ? "" : "s")")
             }
             statusLine.title = parts.joined(separator: " · ")
-            statusLine.image = symbol(status.tunnelState == "ready" ? "circle.fill" : "circle.dotted",
-                                      description: "Running")
+            setSymbol(status.tunnelState == "ready" ? "circle.fill" : "circle.dotted",
+                      on: statusLine, description: "Running")
         } else {
             statusLine.title = "clodex is stopped"
-            statusLine.image = symbol("circle", description: "Stopped")
+            setSymbol("circle", on: statusLine, description: "Stopped")
         }
         let canStart = status.configured && !status.running && validStartFolder != nil
-        startItem.title = status.running ? "clodex is Running" : "Start clodex"
+        // Show either the start items or Stop, never both.
+        startItem.isHidden = status.running
+        startWithTTLItem.isHidden = status.running
+        stopItem.isHidden = !status.running
         startItem.isEnabled = canStart
         startWithTTLItem.isEnabled = canStart
         stopItem.isEnabled = status.running
         liveboardItem.isEnabled = status.running
         copyLiveboardItem.isEnabled = status.running
         connectorItem.isEnabled = status.connectorURL != nil
-        if let dir = status.startDir, status.running {
-            startItem.toolTip = "Started in \(displayPath(dir))"
-        }
+        statusLine.toolTip = status.running ? status.startDir.map { "Started in \(displayPath($0))" } : nil
     }
 
     private func busy(_ title: String) {
@@ -219,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             showError("Start folder unavailable", detail: "Choose an existing start folder in Configure.")
             return
         }
-        beginStart(folder: folder, ttl: Self.ttlChoices[sender.tag].1, showFailure: true)
+        beginStart(folder: folder, ttl: Self.ttlChoices[sender.tag].ttl, showFailure: true)
     }
 
     private func beginStart(folder: String, ttl: String?, showFailure: Bool) {
@@ -354,22 +383,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func menuItem(_ title: String, action: Selector, symbol name: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
-        if let name { item.image = symbol(name, description: title) }
+        if let name { setSymbol(name, on: item) }
         return item
     }
 
     private func infoItem(_ title: String, symbol name: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
-        if let name { item.image = symbol(name, description: title) }
+        if let name { setSymbol(name, on: item) }
         return item
     }
 
-    private func symbol(_ name: String, description: String) -> NSImage? {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
+    /// Give a menu item an SF Symbol icon that stays visible on every macOS.
+    ///
+    /// macOS 27 hides menu item symbol images by default unless the item sets
+    /// `NSMenuItem.preferredImageVisibility` to `.visible`. That property is
+    /// macOS 27 SDK API, so it is set through the Objective-C runtime here; on
+    /// earlier macOS versions the property does not exist and icons show anyway.
+    private func setSymbol(_ name: String, on item: NSMenuItem, description: String? = nil) {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description ?? item.title)
         image?.isTemplate = true
-        return image
+        item.image = image
+        if item.responds(to: NSSelectorFromString("setPreferredImageVisibility:")) {
+            item.setValue(Self.imageVisibilityVisible, forKey: "preferredImageVisibility")
+        }
     }
+
+    /// `NSMenuItem.ImageVisibility.visible` (`automatic` is 0, `hidden` is 2).
+    private static let imageVisibilityVisible = 1
 
     private func displayPath(_ path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path

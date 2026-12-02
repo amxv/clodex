@@ -10,8 +10,8 @@ On macOS the installer puts **Clodex.app** next to the `clodex` binary, and `clo
 
 The menu shows whether clodex is running, the tunnel state, time left and background tasks, and offers:
 
-- **Start clodex** in your start folder, or **Start with Time Limit** (1 hour, 4 hours, 8 hours, 1 day);
-- **Stop clodex**;
+- while clodex is stopped: **Start clodex** in your start folder, or **Start with Time Limit** (1 hour, 4 hours, 8 hours, 1 day);
+- while clodex is running: **Stop clodex**;
 - **Open Liveboard** and **Copy Liveboard Link** (a one-time link, valid for two minutes);
 - **Configure**: the start folder, **Launch Menu Bar at Login**, **Start clodex at Login** (off by default, asks for confirmation), and **Copy Connector URL**.
 
