@@ -120,6 +120,17 @@ fn platform_state_dir(home: &Path) -> PathBuf {
     }
 }
 
+/// `std::fs::canonicalize`, minus the `\\?\` prefix Windows canonical paths
+/// carry: shells and people expect the plain form of a working directory.
+pub fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
+    let path = fs::canonicalize(path)?;
+    let text = path.to_string_lossy();
+    Ok(match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => path,
+    })
+}
+
 /// Create a directory readable only by the current user (0700 on Unix; Windows
 /// relies on the per-user profile ACLs of the parent).
 pub fn create_private_dir(dir: &Path) -> Result<()> {

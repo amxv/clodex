@@ -11,18 +11,30 @@ The maintainer builds and checks on a [boatparty](https://boat.dev) Linux sandbo
 
 ```bash
 boatparty run check       # Liveboard checks, cargo fmt --check, clippy -D warnings, cargo test
-boatparty run cross       # test suites for static Linux (musl) and Windows (under Wine)
-boatparty run dist        # release archives for every platform into dist/
-boatparty run mac         # the Apple Silicon binary
+boatparty run mac         # the Apple Silicon binary, cross-compiled with cargo-zigbuild
 cd liveboard && bun run test:browser   # Liveboard browser tests (Playwright)
 apps/menubar/build.sh     # Clodex.app (Swift, on a Mac)
 ```
 
 The Liveboard must be built (`cd liveboard && bun run build`) before Cargo; the commands above do it for you.
 
+CI (`.github/workflows/ci.yml`) runs clippy and the test suite natively on Linux, macOS and Windows (the MinGW toolchain the release ships), plus the Liveboard checks, the docs site and the menu bar app build.
+
 ## Releases
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`: it cross-compiles every target with `cargo zigbuild`, builds `Clodex.app` on macOS and adds it to the macOS archives, writes `SHA256SUMS`, and publishes a GitHub Release. The install scripts at `/install.sh` and `/install.ps1` download from the latest release.
+Pushing a `v*` tag that matches the `Cargo.toml` version runs `.github/workflows/release.yml`. Each target builds and runs its tests on its own native GitHub runner, in parallel:
+
+| Archive | Runner |
+| --- | --- |
+| `clodex-aarch64-apple-darwin.tar.gz` | `macos-15` (Apple Silicon) |
+| `clodex-x86_64-apple-darwin.tar.gz` | `macos-15-intel` |
+| `clodex-x86_64-unknown-linux-musl.tar.gz` | `ubuntu-24.04`, static with `musl-gcc` |
+| `clodex-aarch64-unknown-linux-musl.tar.gz` | `ubuntu-24.04-arm`, static with `musl-gcc` |
+| `clodex-x86_64-pc-windows-gnu.zip` | `windows-2025`, MinGW toolchain |
+
+`scripts/package.sh <target>` runs the built binary, packs it with the README, and on macOS builds and ad-hoc signs `Clodex.app` for the same architecture and adds it to the archive. A final job checks that all five archives are present and writes `SHA256SUMS`, and only a tag push publishes the GitHub Release. The install scripts at `/install.sh` and `/install.ps1` download from the latest release.
+
+To rehearse a release without publishing, run the workflow by hand (`gh workflow run release.yml --ref <branch>`). It builds, tests and packages every target and uploads the archives and `SHA256SUMS` as the `dist` artifact, and skips the publish job.
 
 `tests/fixtures/test-signing-key.pem` is a throwaway RSA key used only to sign test JWTs.
 

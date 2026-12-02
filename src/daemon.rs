@@ -19,7 +19,7 @@ use crate::duration::now_ms;
 use crate::history::{History, RuntimeRecord};
 use crate::liveboard::{LiveboardState, build_liveboard_app};
 use crate::mcp::{build_mcp_app, require_loopback};
-use crate::paths::Paths;
+use crate::paths::{Paths, canonical_path};
 use crate::recorder::{Recorder, new_id, new_secret};
 use crate::redact::Redactor;
 use crate::runtime_file::RuntimeFile;
@@ -102,9 +102,8 @@ pub async fn start_runtime(
             paths.lock_file().display()
         );
     }
-    let start_dir = std::fs::canonicalize(&options.start_dir)
+    let start_dir = canonical_path(&options.start_dir)
         .with_context(|| format!("start directory {}", options.start_dir.display()))?;
-    let start_dir = strip_verbatim(start_dir);
     if !start_dir.is_dir() {
         bail!("{} is not a directory", start_dir.display());
     }
@@ -288,15 +287,6 @@ pub async fn start_runtime(
         engine,
         done,
     })
-}
-
-/// Windows canonical paths start with `\\?\`; show and use the plain form.
-fn strip_verbatim(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
-        _ => path,
-    }
 }
 
 /// Remove background-command output files older than `max_age`.

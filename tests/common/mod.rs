@@ -64,14 +64,18 @@ pub struct TestEngine {
     pub engine: Arc<Engine>,
     pub history: History,
     pub dir: tempfile::TempDir,
+    /// The engine's start directory, canonicalized the way `clodex start`
+    /// does it (macOS temp dirs live under the `/var` -> `/private/var` link,
+    /// and Windows ones can use 8.3 short names).
+    work: PathBuf,
 }
 
 impl TestEngine {
     pub fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join("work").join(name)
+        self.work.join(name)
     }
     pub fn work(&self) -> PathBuf {
-        self.dir.path().join("work")
+        self.work.clone()
     }
 }
 
@@ -81,16 +85,17 @@ pub fn engine() -> TestEngine {
     let tasks = dir.path().join("tasks");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&tasks).unwrap();
-    let work = std::fs::canonicalize(work).unwrap();
+    let work = clodex::paths::canonical_path(&work).unwrap();
     let history = History::in_memory().unwrap();
     let recorder = Recorder::new("rt-test".into(), Some(history.clone()), Redactor::new());
     let shell = Shell::detect().map_err(|e| e.to_string());
     let prefs = clodex::prefs::PreferencesStore::new(dir.path().join("prefs.json"));
-    let engine = Engine::new(recorder, work, shell, tasks, prefs);
+    let engine = Engine::new(recorder, work.clone(), shell, tasks, prefs);
     TestEngine {
         engine,
         history,
         dir,
+        work,
     }
 }
 
