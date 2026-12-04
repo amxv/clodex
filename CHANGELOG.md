@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Gemini: the Gemini web app can now use clodex alongside claude.ai, through the same relay and connector URL. Add it under Gemini's Connected Apps as a custom app, then sign in with a pairing code from `clodex pair` or the menu bar's **Connect claude.ai or Gemini…**. See Setup, "Connecting Gemini".
+- Gemini limits: Gemini gives up on a tool call after about a minute, so `Bash` stops a Gemini command at 50 seconds. Gemini can't show images from tools, so `Read` returns a short note for an image instead. Gemini doesn't say which chat a call comes from, so all Gemini chats share one agent, `gemo`.
+- The Liveboard, history and `clodex history` show whether each call came from claude.ai or Gemini.
+- Fixed: after a correct pairing code, Chrome could stay on the sign-in page instead of returning to the chat app. The relay now shows a "Connected" page that forwards you back.
+- **Run `clodex setup` once after updating** to redeploy your relay with Gemini support. claude.ai keeps working on the old relay until you do.
+
 ## 0.3.1
 
 - Fixed: stopping a `Bash` call in claude.ai left the command running on your computer. The relay now passes claude.ai's cancel on to clodex, and clodex stops the command and everything it started, then shows it as cancelled in the Liveboard and history. The same happens when the relay connection drops mid-call. Only a command that reaches the 200-second limit moves to the background, as before.
