@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: stopping a `Bash` call in claude.ai left the command running on your computer. The relay now passes claude.ai's cancel on to clodex, and clodex stops the command and everything it started, then shows it as cancelled in the Liveboard and history. The same happens when the relay connection drops mid-call. Only a command that reaches the 200-second limit moves to the background, as before.
+- Process trees: on macOS and Linux a stopped command's children are found even if they left its process group, and anything that ignores the first signal is force-killed after 2 seconds. On Windows each command runs in a Job Object. `TaskStop`, `clodex stop`, time-limit expiry and update restarts all use this.
+- **Run `clodex setup` once after updating** to redeploy your relay with the cancel fix. Until you do, `clodex status` says the relay is from another version, and cancelled calls keep running as before.
+- Troubleshooting now explains macOS privacy prompts that name Clodex.app when a command reaches a protected folder.
+
 ## 0.3.0
 
 - Automatic updates: clodex checks for a new release once a day and installs it only while it is stopped or has been idle for 10 minutes, with no command running. A running clodex restarts in the same folder with the same time left, and the connector stays healthy in claude.ai meanwhile. Downloads are verified against `SHA256SUMS`, never downgrade, and an update that needs a newer relay waits and asks you to run `clodex setup`. `clodex update` installs now, `clodex update --check` only looks, and `clodex update --auto off` opts out. The menu bar has matching items under Configure.
