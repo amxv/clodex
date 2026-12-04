@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         "Copy Connector URL", action: #selector(copyConnectorURL), symbol: "link"
     )
     private lazy var pairItem = menuItem(
-        "Connect claude.ai…", action: #selector(showPairingCode), symbol: "person.badge.key"
+        "Connect claude.ai or Gemini…", action: #selector(showPairingCode), symbol: "person.badge.key"
     )
     private lazy var automaticUpdatesItem = menuItem(
         "Automatic Updates (Daily)", action: #selector(toggleAutomaticUpdates), symbol: "arrow.triangle.2.circlepath"
@@ -367,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSPasteboard.general.setString(url, forType: .string)
     }
 
-    /// A one-time code to type into claude.ai's Connect page (works while clodex is stopped too).
+    /// A one-time code to type into the Connect page claude.ai or Gemini opens (works while clodex is stopped too).
     @objc private func showPairingCode() {
         clodex.runAsync(["pair", "--json"]) { [weak self] result in
             guard let self else { return }
@@ -382,11 +382,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "Pairing code: \(pairing.code)"
-            alert.informativeText = "Copied to the clipboard. In claude.ai, open Settings > Connectors, click Connect on the clodex connector (\(pairing.connector_url)) and enter this code. It works once, within \(pairing.expires_in / 60) minutes."
+            alert.informativeText = "Copied to the clipboard. Connect the clodex connector (\(pairing.connector_url)) in claude.ai (Settings > Connectors) or in Gemini (Settings > Connected Apps), and enter this code on the page that opens. It works once, within \(pairing.expires_in / 60) minutes."
             alert.addButton(withTitle: "Open claude.ai Connectors")
+            alert.addButton(withTitle: "Open Gemini Connected Apps")
             alert.addButton(withTitle: "Done")
-            if alert.runModal() == .alertFirstButtonReturn,
-               let url = URL(string: "https://claude.ai/settings/connectors") {
+            let choice = alert.runModal()
+            let page = choice == .alertFirstButtonReturn ? "https://claude.ai/settings/connectors"
+                : choice == .alertSecondButtonReturn ? "https://gemini.google.com/apps" : nil
+            if let page, let url = URL(string: page) {
                 NSWorkspace.shared.open(url)
             }
         }
@@ -438,7 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             let alert = NSAlert()
             alert.messageText = "Start clodex at login?"
-            alert.informativeText = "When you log in, clodex will start in \(displayPath(folder)) and claude.ai can reach this computer until you stop it. clodex is a trusted-host tool, not a sandbox."
+            alert.informativeText = "When you log in, clodex will start in \(displayPath(folder)) and claude.ai and Gemini can reach this computer until you stop it. clodex is a trusted-host tool, not a sandbox."
             alert.addButton(withTitle: "Start at Login")
             alert.addButton(withTitle: "Cancel")
             NSApp.activate(ignoringOtherApps: true)

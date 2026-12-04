@@ -13,7 +13,7 @@ The menu shows whether clodex is running, whether its relay link is connected, t
 - while clodex is stopped: **Start clodex** in your start folder, or **Start with Time Limit** (1 hour, 4 hours, 8 hours, 1 day);
 - while clodex is running: **Stop clodex**;
 - **Open Liveboard** and **Copy Liveboard Link**;
-- **Configure**: the start folder, **Change Liveboard Port…**, **Launch Menu Bar at Login**, **Start clodex at Login** (off by default, asks for confirmation), **Connect claude.ai…** (shows a one-time pairing code, copies it, and can open claude.ai's connector settings; works whether clodex is running or not), **Copy Connector URL**, **Automatic Updates (Daily)** (on by default), **Check for Updates…** and the installed version.
+- **Configure**: the start folder, **Change Liveboard Port…**, **Launch Menu Bar at Login**, **Start clodex at Login** (off by default, asks for confirmation), **Connect claude.ai or Gemini…** (shows a one-time pairing code, copies it, and can open claude.ai's connector settings or Gemini's Connected Apps; works whether clodex is running or not), **Copy Connector URL**, **Automatic Updates (Daily)** (on by default), **Check for Updates…** and the installed version.
 
 When something needs you, such as a failed update or a relay that `clodex setup` should update, a warning line appears under the status line.
 

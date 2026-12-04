@@ -5,7 +5,8 @@
 //! carries `_meta["com.anthropic/session"]`, a value that stays the same for
 //! all calls of one conversation. clodex keys each conversation's working
 //! directory, read-before-edit tracking and background-task notices on it.
-//! Calls without it share one `anon` conversation.
+//! claude.ai calls without it share one `anon` conversation. Gemini sends no
+//! conversation key, so all Gemini chats share one `gemo` conversation.
 
 pub mod bash;
 pub mod files;
@@ -26,9 +27,12 @@ use tasks::TaskRegistry;
 
 /// `_meta` key claude.ai sets to the same value for every call in one conversation.
 pub const SESSION_META_KEY: &str = "com.anthropic/session";
-/// Agent id for calls without a session key. Uses `o`, which hash-derived ids
-/// never contain, so it cannot collide with a real conversation.
+/// Agent id for claude.ai calls without a session key. Uses `o`, which
+/// hash-derived ids never contain, so it cannot collide with a real conversation.
 pub const SHARED_CONVERSATION: &str = "anon";
+/// Agent id shared by every Gemini chat (Gemini sends no conversation key).
+/// Also contains `o`, so it cannot collide with a hash-derived id.
+pub const GEMINI_CONVERSATION: &str = "gemo";
 
 /// Hash of the full file content as last seen by Read or Edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,9 +166,15 @@ impl Engine {
     }
 }
 
-/// Conversation label for a tool call: 4 characters derived from the session
-/// key, so the raw key is never stored or shown.
-pub fn conversation_label(meta: &serde_json::Map<String, serde_json::Value>) -> String {
+/// Conversation label for a tool call: 4 characters derived from claude.ai's
+/// session key, so the raw key is never stored or shown.
+pub fn conversation_label(
+    meta: &serde_json::Map<String, serde_json::Value>,
+    app: crate::client::ChatApp,
+) -> String {
+    if app == crate::client::ChatApp::Gemini {
+        return GEMINI_CONVERSATION.to_owned();
+    }
     match meta.get(SESSION_META_KEY).and_then(|v| v.as_str()) {
         Some(session) if !session.is_empty() => label_for(session),
         _ => SHARED_CONVERSATION.to_owned(),
@@ -190,17 +200,39 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    use crate::client::ChatApp;
+
     #[test]
     fn labels_are_stable_and_distinct() {
         let a = json!({"com.anthropic/session": "v1.aaa"});
         let b = json!({"com.anthropic/session": "v1.bbb"});
-        let la = conversation_label(a.as_object().unwrap());
+        let la = conversation_label(a.as_object().unwrap(), ChatApp::Claude);
         assert_eq!(la.len(), 4);
-        assert_eq!(la, conversation_label(a.as_object().unwrap()));
-        assert_ne!(la, conversation_label(b.as_object().unwrap()));
         assert_eq!(
-            conversation_label(json!({}).as_object().unwrap()),
+            la,
+            conversation_label(a.as_object().unwrap(), ChatApp::Claude)
+        );
+        assert_ne!(
+            la,
+            conversation_label(b.as_object().unwrap(), ChatApp::Claude)
+        );
+        assert_eq!(
+            conversation_label(json!({}).as_object().unwrap(), ChatApp::Claude),
             SHARED_CONVERSATION
         );
+    }
+
+    #[test]
+    fn gemini_chats_share_one_conversation_apart_from_claude() {
+        let a = json!({"com.anthropic/session": "v1.aaa"});
+        for meta in [a, json!({})] {
+            assert_eq!(
+                conversation_label(meta.as_object().unwrap(), ChatApp::Gemini),
+                GEMINI_CONVERSATION
+            );
+        }
+        assert_ne!(GEMINI_CONVERSATION, SHARED_CONVERSATION);
+        // Hash-derived ids never contain `o`, so the shared ids cannot collide.
+        assert!(!label_for("anything").contains('o'));
     }
 }

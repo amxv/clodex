@@ -16,6 +16,7 @@ import { Board } from './Board'
 function agent(id: string, index: number): ApiAgent {
   return {
     id,
+    app: 'claude',
     first_seen_at_ms: index + 1,
     last_seen_at_ms: index + 1,
     seen_in_current_runtime: true,

@@ -92,6 +92,7 @@ async fn alive(runtime: &Runtime, pids: &[String]) -> Vec<String> {
         &runtime.engine,
         "checker",
         BashRequest {
+            app: Default::default(),
             command,
             timeout_ms: None,
             description: None,

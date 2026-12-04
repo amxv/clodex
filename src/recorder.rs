@@ -3,7 +3,8 @@
 //! Every tool call gets a string id (the Liveboard presentation id) and a
 //! numeric `seq` (the invocation id). Command output is kept as numbered
 //! chunks: live chunks and stored pages share one numbering, so a viewer can
-//! merge them without duplicates. Agents are claude.ai conversations.
+//! merge them without duplicates. Agents are chat conversations (claude.ai or
+//! Gemini).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -12,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::broadcast;
 
+use crate::client::ChatApp;
 use crate::duration::now_ms;
 use crate::events::{EventKind, Invocation, LiveEvent, OutputChunk, Status};
 use crate::history::{History, MAX_STORED_OUTPUT_BYTES};
@@ -32,10 +34,12 @@ pub struct AgentWorkdir {
     pub retained_invocation_count: u64,
 }
 
-/// An agent (claude.ai conversation) seen during this runtime.
+/// An agent (a claude.ai or Gemini conversation) seen during this runtime.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AgentSummary {
     pub id: String,
+    /// The chat app the conversation is in.
+    pub app: ChatApp,
     pub first_seen_at_ms: i64,
     pub last_seen_at_ms: i64,
     pub seen_in_current_runtime: bool,
@@ -46,6 +50,14 @@ pub struct AgentSummary {
 #[derive(Default)]
 struct Agents {
     by_id: BTreeMap<String, AgentSummary>,
+    /// The chat app of each conversation, as the tools learn it from each call.
+    apps: HashMap<String, ChatApp>,
+}
+
+impl Agents {
+    fn app(&self, agent: &str) -> ChatApp {
+        self.apps.get(agent).copied().unwrap_or_default()
+    }
 }
 
 #[derive(Clone)]
@@ -128,6 +140,24 @@ impl Recorder {
             .sum()
     }
 
+    /// Record which chat app a conversation is in, before its call is recorded.
+    pub fn note_app(&self, agent: &str, app: ChatApp) {
+        let mut agents = self.agents.lock().unwrap_or_else(|p| p.into_inner());
+        if agents.apps.get(agent) != Some(&app) {
+            agents.apps.insert(agent.to_owned(), app);
+        }
+        if let Some(summary) = agents.by_id.get_mut(agent) {
+            summary.app = app;
+        }
+    }
+
+    fn app_of(&self, agent: &str) -> ChatApp {
+        self.agents
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .app(agent)
+    }
+
     /// Note that an agent is active (e.g. it set its alias) without a tool call.
     pub fn touch_agent(&self, agent: &str) {
         let now = now_ms();
@@ -139,7 +169,10 @@ impl Recorder {
                     false
                 }
                 None => {
-                    agents.by_id.insert(agent.to_owned(), new_agent(agent, now));
+                    let app = agents.app(agent);
+                    agents
+                        .by_id
+                        .insert(agent.to_owned(), new_agent(agent, app, now));
                     true
                 }
             }
@@ -153,9 +186,10 @@ impl Recorder {
         let mut events = Vec::new();
         let active = {
             let mut agents = self.agents.lock().unwrap_or_else(|p| p.into_inner());
+            let app = agents.app(agent);
             let entry = agents.by_id.entry(agent.to_owned()).or_insert_with(|| {
                 events.push(EventKind::AgentFirstSeen);
-                new_agent(agent, at)
+                new_agent(agent, app, at)
             });
             entry.last_seen_at_ms = entry.last_seen_at_ms.max(at);
             if let Some(cwd) = cwd {
@@ -247,6 +281,7 @@ impl Recorder {
             seq,
             runtime_id: self.runtime_id.clone(),
             conversation: conversation.to_owned(),
+            app: self.app_of(conversation),
             tool: tool.to_owned(),
             summary: self.redactor.redact(summary),
             description: description.map(|d| self.redactor.redact(d)),
@@ -296,9 +331,10 @@ impl Recorder {
     }
 }
 
-fn new_agent(id: &str, at: i64) -> AgentSummary {
+fn new_agent(id: &str, app: ChatApp, at: i64) -> AgentSummary {
     AgentSummary {
         id: id.to_owned(),
+        app,
         first_seen_at_ms: at,
         last_seen_at_ms: at,
         seen_in_current_runtime: true,

@@ -59,9 +59,12 @@ pub struct Invocation {
     /// Numeric id, increasing across runtimes (the Liveboard's invocation id).
     pub seq: i64,
     pub runtime_id: String,
-    /// The 4-character agent id of the claude.ai conversation (a hash of its
-    /// session key), or `anon` when the client sent none.
+    /// The 4-character agent id of the conversation (see
+    /// `crate::tools::conversation_label`).
     pub conversation: String,
+    /// The chat app the call came from (history from before 0.4: claude.ai).
+    #[serde(default)]
+    pub app: crate::client::ChatApp,
     pub tool: String,
     /// One-line summary: the command, or the file path.
     pub summary: String,

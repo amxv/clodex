@@ -10,9 +10,9 @@ While clodex runs, the Liveboard is at `http://127.0.0.1:47787/`: open it in any
 
 Change the port with `clodex liveboard-port 6666` (or **Configure > Change Liveboard Port…** in the menu bar); it applies the next time clodex starts, and the Liveboard is then at `http://127.0.0.1:6666/`.
 
-When a new claude.ai chat makes its first tool call, clodex copies that chat's focused Liveboard link (`/?agent=k7m2`) to the clipboard, so you can paste it into a new tab or a split view. On macOS a small toast confirms it; on Linux it uses `wl-copy`, `xclip` or `xsel` if one is installed, and on Windows `clip`.
+When a new claude.ai chat (or the first Gemini chat) makes its first tool call, clodex copies that chat's focused Liveboard link (`/?agent=k7m2`) to the clipboard, so you can paste it into a new tab or a split view. On macOS a small toast confirms it; on Linux it uses `wl-copy`, `xclip` or `xsel` if one is installed, and on Windows `clip`.
 
-Every claude.ai chat is an **Agent** with a 4-character ID derived from the chat's session key, and each Agent gets its own column:
+Every claude.ai chat is an **Agent** with a 4-character ID derived from the chat's session key, and each Agent gets its own column, labelled **claude.ai** or **Gemini**. Gemini sends no chat ID, so all Gemini chats share one Agent, `gemo`. `clodex history` shows the app next to each call's Agent ID.
 
 - **Bash** commands as cards with live output, duration, exit status and killed, timed-out or cancelled markers. Output is bounded and expandable.
 - **Edit** as file-change cards with syntax-highlighted unified diffs and added/removed counts. Open the file in your editor from the card (set the editor in Settings).

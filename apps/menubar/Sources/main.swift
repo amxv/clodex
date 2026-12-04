@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import ServiceManagement
 
-// `clodex` runs this when a new claude.ai conversation makes its first tool
+// `clodex` runs this when a new claude.ai or Gemini conversation makes its first tool
 // call: copy its focused Liveboard link (read from stdin) and show a toast.
 if let copyIndex = CommandLine.arguments.firstIndex(of: "--copy-liveboard-link") {
     let tail = CommandLine.arguments.suffix(from: copyIndex + 1)

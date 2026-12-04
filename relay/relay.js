@@ -8,12 +8,15 @@
 //   bytes and passes the reply back as raw bytes, without parsing either.
 // - While clodex is off, answers the MCP handshake and tool list itself from
 //   the snapshot clodex last uploaded, and answers tool calls with a short
-//   "clodex is off" result, so claude.ai keeps showing a healthy connector.
+//   "clodex is off" result, so claude.ai and Gemini keep showing a healthy
+//   connector.
+// - Tells clodex which chat app each MCP request came from (`x-clodex-client`),
+//   from the OAuth client its token was issued to, never from the request.
 
 import { decoder, encoder, hex, jsonResponse, sha256, sameSecret, unauthorized } from "./common.js";
 import {
-  PAIRING_TTL_MS, SCHEMA, authorizePage, authorizeSubmit, liveGrants, newPairingCode, register,
-  revoke, revokeEverything, token, validAccess,
+  PAIRING_TTL_MS, SCHEMA, accessApp, authorizePage, authorizeSubmit, liveGrants, migrate, newPairingCode,
+  register, revoke, revokeEverything, token,
 } from "./oauth.js";
 
 /** Bumped when the device link or the device API changes incompatibly. */
@@ -56,6 +59,7 @@ export class Relay {
     this.env = env;
     this.sql = ctx.storage.sql;
     this.sql.exec(SCHEMA);
+    migrate(this.sql);
     this.pending = new Map();
     // Answered by the runtime without waking this object (no CPU, no duration).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -162,9 +166,8 @@ export class Relay {
   async mcp(request) {
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
     const auth = request.headers.get("authorization") ?? "";
-    if (!auth.startsWith("Bearer ") || !await validAccess(this.sql, auth.slice(7))) {
-      return unauthorized(this.env.ORIGIN, "invalid_token");
-    }
+    const app = auth.startsWith("Bearer ") ? await accessApp(this.sql, auth.slice(7)) : null;
+    if (!app) return unauthorized(this.env.ORIGIN, "invalid_token");
     const body = new Uint8Array(await request.arrayBuffer());
     if (body.length > MAX_BODY_BYTES) return new Response("Request too large", { status: 413 });
     const socket = this.liveSocket();
@@ -172,16 +175,17 @@ export class Relay {
       const stale = this.ctx.getWebSockets("device").length > 0;
       return this.offline(request, body, stale ? UNREACHABLE : OFF);
     }
-    return this.forward(socket, request, body);
+    return this.forward(socket, request, body, app);
   }
 
-  forward(socket, request, body) {
+  forward(socket, request, body, app) {
     const id = crypto.getRandomValues(new Uint8Array(8));
     const key = hex(id);
     const headers = {};
     for (const [name, value] of request.headers) {
       if (name.startsWith("mcp-") || FORWARDED_HEADERS.includes(name)) headers[name] = value;
     }
+    headers["x-clodex-client"] = app;
     const head = encoder.encode(JSON.stringify(headers));
     const frame = new Uint8Array(13 + head.length + body.length);
     frame[0] = CALL;

@@ -8,8 +8,8 @@ import {
   onMount,
 } from 'solid-js'
 
-import type {
-  ApiAgent, LiveboardPreferences, LiveboardPreferencesPatch,
+import {
+  CHAT_APP_NAMES, type ApiAgent, type LiveboardPreferences, type LiveboardPreferencesPatch,
 } from '../api/client'
 import { AgentsIcon, ChevronDownIcon, CloseIcon } from '../ui/icons'
 import { createDrawerPresence } from '../ui/drawerPresence'
@@ -117,6 +117,7 @@ function AgentDrawerRow(props: {
               <strong>{props.alias}</strong>
             </Show>
             <code>{props.agent.id}</code>
+            <span class={`agent-app agent-app-${props.agent.app}`}>{CHAT_APP_NAMES[props.agent.app]}</span>
           </div>
         </div>
         <div class="drawer-agent-meta">

@@ -24,11 +24,15 @@ clodex stop             # turn access off and stop everything clodex started
 
 `clodex stop` closes the link to the relay and kills every command clodex started, including background tasks, then returns once the process has exited. It is safe to run when clodex is already stopped.
 
-claude.ai stays connected while clodex is stopped: the connector still looks healthy and lists its tools, and a tool call answers that clodex is off. The next call after `clodex start` works without reconnecting.
+claude.ai and Gemini stay connected while clodex is stopped: the connector still looks healthy and lists its tools, and a tool call answers that clodex is off. The next call after `clodex start` works without reconnecting.
 
 ## In claude.ai
 
 Turn the clodex connector on for a chat (**+ > Connectors**) and ask Claude to work on your machine. Each chat is its own **Agent** with its own working directory and read-before-edit state, and several chats can work at once. Turning off claude.ai's own code execution in those chats keeps Claude from mixing up its sandbox and your computer.
+
+## In Gemini
+
+Mention the clodex app with `@` and ask Gemini to work on your machine. Gemini asks you to confirm `Bash`, `Edit` and `TaskStop` calls, which change your computer, unless you chose to always allow the app; `Read` does not need confirming. Gemini ends a tool call after about a minute, so Bash moves anything slower to the background after 50 seconds. All Gemini chats share one Agent (`gemo`) and one working directory, because Gemini does not say which chat a call comes from. See [Tools > Gemini](/docs/reference/tools#gemini).
 
 ## History
 

@@ -349,7 +349,7 @@ pub async fn invocation_detail(
             "id": inv.seq,
             "correlation_id": inv.id,
             "agent_id": inv.conversation,
-            "provider_kind": "claude.ai",
+            "provider_kind": inv.app.display_name(),
             "tool_name": inv.tool,
             "arguments": inv.input,
             "declared_workdir_exact": inv.cwd,

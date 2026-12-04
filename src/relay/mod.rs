@@ -1,6 +1,6 @@
 //! The clodex relay: a small Cloudflare Worker (source in `relay/`, embedded
 //! here) that `clodex setup` deploys into the user's own Cloudflare account.
-//! claude.ai connects to it; clodex connects out to it over a WebSocket.
+//! claude.ai and Gemini connect to it; clodex connects out to it over a WebSocket.
 //!
 //! This module holds the embedded Worker source, the device secret and the
 //! device API client (`/device/*` on the relay, authenticated with that
@@ -42,7 +42,7 @@ pub fn relay_notice(
 ) -> std::result::Result<Option<String>, String> {
     if !protocols.contains(&status.relay_protocol) {
         return Err(format!(
-            "Your relay speaks link protocol {}, but this clodex needs {}..={}. Run `clodex setup` to update the relay; until then claude.ai is told clodex is off.",
+            "Your relay speaks link protocol {}, but this clodex needs {}..={}. Run `clodex setup` to update the relay; until then chat apps are told clodex is off.",
             status.relay_protocol,
             protocols.start(),
             protocols.end()
@@ -113,7 +113,7 @@ pub struct RelayStatus {
     #[serde(default)]
     pub relay_build: String,
     pub connected: bool,
-    /// claude.ai connections (live refresh-token grants).
+    /// claude.ai and Gemini connections (live refresh-token grants).
     pub connections: u64,
     pub snapshot_version: Option<String>,
 }
@@ -207,7 +207,7 @@ impl DeviceApi {
         Ok(())
     }
 
-    /// Disconnect every claude.ai connection; returns how many there were.
+    /// Disconnect every claude.ai and Gemini connection; returns how many there were.
     pub async fn revoke_all(&self) -> Result<u64> {
         let response = self
             .send(

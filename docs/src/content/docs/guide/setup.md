@@ -1,16 +1,16 @@
 ---
 title: "Setup"
-description: "What clodex setup does, the one permission its Cloudflare token needs, re-running it, and moving from the older Tunnel setup."
+description: "What clodex setup does, the one permission its Cloudflare token needs, connecting claude.ai and Gemini, re-running it, and moving from the older Tunnel setup."
 order: 2
 category: Guide
 summary: "How clodex setup deploys your relay, what the token needs, pairing codes, automatic updates, and moving from 0.1.x."
 ---
 
-`clodex setup` connects claude.ai to your computer through a **relay**: a small Cloudflare Worker that runs in your own free Cloudflare account, on a `workers.dev` address. claude.ai talks to the relay. clodex opens a connection out to the relay when it starts, so nothing on your computer listens for connections from the internet.
+`clodex setup` connects claude.ai and the Gemini web app to your computer through a **relay**: a small Cloudflare Worker that runs in your own free Cloudflare account, on a `workers.dev` address. The chat app talks to the relay. clodex opens a connection out to the relay when it starts, so nothing on your computer listens for connections from the internet.
 
 ```
-claude.ai  ->  https://clodex-xxxx.<you>.workers.dev/mcp   your relay (Cloudflare Worker, your account)
-           <-  outbound WebSocket opened by clodex            clodex on your computer
+claude.ai or Gemini  ->  https://clodex-xxxx.<you>.workers.dev/mcp   your relay (Cloudflare Worker, your account)
+                     <-  outbound WebSocket opened by clodex            clodex on your computer
 ```
 
 ## Running setup
@@ -26,7 +26,7 @@ It needs no flags. It will:
 3. Pick the account (it asks if the token can reach more than one).
 4. Register a `workers.dev` name for the account if it has none yet. It suggests one; this name becomes part of your connector URL.
 5. Upload the relay Worker, which is built into clodex, with a random name such as `clodex-a1b2c3d4`.
-6. Upload the list of clodex tools, so claude.ai can see them even while clodex is stopped.
+6. Upload the list of clodex tools, so the chat app can see them even while clodex is stopped.
 7. Print the connector URL, copy it to the clipboard, open claude.ai's connector settings, and print a pairing code.
 
 The token is used only while setup runs. It is never saved, logged or put on a command line, so you can delete it in the Cloudflare dashboard right after, or give it a short expiry. For scripted installs, pass it in `CLOUDFLARE_API_TOKEN` or with `--api-token-stdin`. `--account-id` chooses the account, `--no-open` skips opening web pages and the clipboard, and on macOS `--no-menu-bar` skips opening the menu bar app and adding it to your login items.
@@ -45,9 +45,19 @@ A pairing code works once and expires after 10 minutes. Five wrong tries cancel 
 clodex pair
 ```
 
-or choose **Connect claude.ai** in the macOS menu bar. Pairing is needed again only if you remove the connector, run `clodex disconnect`, or claude.ai has not used the connector for 30 days.
+or choose **Connect claude.ai or Gemini** in the macOS menu bar. Pairing is needed again only if you remove the connector, run `clodex disconnect`, or claude.ai has not used the connector for 30 days.
 
 claude.ai cannot edit a connector. To change its URL, remove it and add it again.
+
+## Connecting Gemini
+
+The same connector URL works in the Gemini web app, with no extra setup. Google offers custom apps to personal Google Accounts in the US, with Gemini Apps Activity (History) on.
+
+1. In [gemini.google.com](https://gemini.google.com), open **Settings > Connected Apps** and click **Add a custom app**.
+2. Paste the connector URL. Leave the client ID and secret under **Show more** empty. Click **Next** and accept Google's notice about custom apps.
+3. On the page that opens, type a pairing code from `clodex pair`. The page says **Connected** and returns you to Gemini.
+
+Mention the app with `@` in a chat to make sure Gemini uses it. claude.ai and Gemini can be connected at the same time. Gemini's limits differ from claude.ai's: see [Tools > Gemini](/docs/reference/tools#gemini).
 
 ## Updates
 

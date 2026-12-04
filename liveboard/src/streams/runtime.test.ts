@@ -18,6 +18,7 @@ import {
 function agent(id: string): ApiAgent {
   return {
     id,
+    app: 'claude',
     first_seen_at_ms: 10,
     last_seen_at_ms: 20,
     seen_in_current_runtime: true,

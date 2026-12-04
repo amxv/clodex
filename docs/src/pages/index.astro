@@ -11,7 +11,7 @@ const tools = [
   {
     name: "Bash",
     meta: "bun test --filter auth",
-    body: "Your own shell. A cd carries over to the next command, and anything still running after 200 seconds moves to the background, inside claude.ai's 230-second limit."
+    body: "Your own shell. A cd carries over to the next command, and anything still running at the chat app's limit moves to the background: after 200 seconds in claude.ai, 50 in Gemini."
   },
   {
     name: "Read",
@@ -26,7 +26,7 @@ const tools = [
 ];
 
 const docsLinks = [
-  ["Quick start", "/docs/guide/quick-start", "Install, set up, connect claude.ai and run your first chat."],
+  ["Quick start", "/docs/guide/quick-start", "Install, set up, connect claude.ai or Gemini and run your first chat."],
   ["Setup", "/docs/guide/setup", "What setup deploys, pairing codes and automatic updates."],
   ["Liveboard", "/docs/guide/liveboard", "Per-chat columns, live output, diffs and aliases."],
   ["Menu bar", "/docs/guide/menu-bar", "Start, stop, time limits and Configure on macOS."],
@@ -37,7 +37,7 @@ const docsLinks = [
 
 <BaseLayout
   title={`${siteConfig.name} | ${siteConfig.strapline}`}
-  description="Give claude.ai Claude Code's Bash, Read and Edit tools on your own computer, through a relay in your own free Cloudflare account, with a live view of every tool call."
+  description="Give claude.ai and Gemini Claude Code's Bash, Read and Edit tools on your own computer, through a relay in your own free Cloudflare account, with a live view of every tool call."
   siteConfig={siteConfig}
   primaryNav={primaryNav}
 >
@@ -52,7 +52,7 @@ const docsLinks = [
         </a>
         <h1 class="rise" style="--d:1">Let Claude work on <em>your own</em> computer.</h1>
         <p class="cx-lede rise" style="--d:2">
-          clodex gives claude.ai the Bash, Read and Edit tools Claude already knows from Claude Code, on your Mac, Linux or Windows machine. It connects through a small relay in your own free Cloudflare account: no domain, no card, no cloudflared.
+          clodex gives claude.ai the Bash, Read and Edit tools Claude already knows from Claude Code, on your Mac, Linux or Windows machine. The same connector works in the Gemini web app. It connects through a small relay in your own free Cloudflare account: no domain, no card, no cloudflared.
         </p>
 
         <div class="cx-install rise" style="--d:3" data-tabs>
@@ -127,14 +127,14 @@ const docsLinks = [
       <header class="cx-head">
         <p class="cx-kicker">How it connects</p>
         <h2>A relay you own, <em>and nothing listening.</em></h2>
-        <p>clodex reaches out to a small relay in your own Cloudflare account, so your computer never opens a port. Only claude.ai sessions you approved with a one-time pairing code get through.</p>
+        <p>clodex reaches out to a small relay in your own Cloudflare account, so your computer never opens a port. Only claude.ai and Gemini sessions you approved with a one-time pairing code get through.</p>
       </header>
 
       <ol class="cx-path">
         <li class="cx-node">
           <span class="cx-node__mark cx-node__mark--claude"><ClaudeMark size="22" /></span>
-          <strong>claude.ai</strong>
-          <span>A custom connector in any chat, signed in once with a pairing code.</span>
+          <strong>claude.ai or Gemini</strong>
+          <span>A custom connector (claude.ai) or custom app (Gemini), signed in once with a pairing code.</span>
         </li>
         <li class="cx-link" aria-hidden="true"><span>HTTPS</span></li>
         <li class="cx-node">
@@ -180,7 +180,7 @@ const docsLinks = [
           <li class="cx-step cx-step--wide">
             <span class="cx-step__n">3</span>
             <div>
-              <h3>Connect claude.ai</h3>
+              <h3>Connect claude.ai or Gemini</h3>
               <ol class="cx-connect">
                 <li>In claude.ai open <b>Settings › Connectors</b> and choose <b>Add custom connector</b>.</li>
                 <li>
@@ -190,6 +190,7 @@ const docsLinks = [
                 </li>
                 <li>Click <b>Connect</b> and type the pairing code. It works once, within 10 minutes; <code>clodex pair</code> makes a new one.</li>
               </ol>
+              <p>In Gemini, open <b>Settings › Connected Apps</b>, choose <b>Add a custom app</b>, paste the same URL and enter a pairing code. <a href="/docs/guide/setup#connecting-gemini">Gemini's limits</a> differ from claude.ai's.</p>
             </div>
           </li>
           <li class="cx-step">
@@ -229,7 +230,7 @@ const docsLinks = [
         <div class="cx-feature">
           <p class="cx-kicker">The Liveboard</p>
           <h2>Watch every call <em>as it happens.</em></h2>
-          <p>Each claude.ai chat gets its own column of commands, live output and highlighted diffs at <code>127.0.0.1</code>, with no sign-in. A new chat's first call copies its Liveboard link for you, and everything stays in local history across restarts.</p>
+          <p>Each claude.ai chat gets its own column of commands, live output and highlighted diffs at <code>127.0.0.1</code>, with no sign-in, labelled with the app it came from (Gemini chats share one column). A new chat's first call copies its Liveboard link for you, and everything stays in local history across restarts.</p>
           <ul class="cx-list">
             <li>Several chats can work at once, each with its own folder</li>
             <li>Claude can name its own column</li>

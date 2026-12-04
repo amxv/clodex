@@ -5,9 +5,12 @@ order: 6
 category: Guide
 ---
 
-- **claude.ai says the connector needs to connect again.** Click **Connect** and enter a new code from `clodex pair` (or **Connect claude.ai** in the menu bar). This happens after `clodex disconnect`, or if claude.ai has not used the connector for 30 days.
+- **claude.ai says the connector needs to connect again.** Click **Connect** and enter a new code from `clodex pair` (or **Connect claude.ai or Gemini** in the menu bar). This happens after `clodex disconnect`, or if claude.ai has not used the connector for 30 days.
 - **The pairing page says the code is not right or has expired.** Codes work once, within 10 minutes, and five wrong tries cancel a code. Run `clodex pair` for a new one and enter it on the same page.
-- **The pairing page says it was opened in another browser or has expired.** Start again from claude.ai's **Connect** button, so the page and the form are in the same browser session.
+- **The pairing page says it was opened in another browser or has expired.** Start again from claude.ai's **Connect** button (or Gemini's connect step), so the page and the form are in the same browser session. Each sign-in page works once: after a correct code it says **Connected** and returns you to the chat app, and submitting it again shows this message.
+- **Gemini's pairing page accepted the code but stayed put, and Gemini never connected.** Your relay predates Gemini support. Run `clodex setup` once to update it.
+- **Gemini says "MCP request timed out".** Gemini gives up on a tool call after about a minute. Relays and clodex versions with Gemini support move Bash commands to the background after 50 seconds; for longer work ask for `run_in_background`. The command Gemini gave up on may still be running: check the Liveboard.
+- **Gemini can't see an image it read.** Gemini drops images in tool results. clodex tells it so; attach the image to the chat instead.
 - **Tool calls answer "clodex is off on this computer".** clodex is stopped. Run `clodex start` or use the menu bar; the next call works without reconnecting.
 - **Tool calls answer that clodex is not reachable.** The computer is asleep or offline, or its connection to the relay dropped. clodex reconnects by itself; `clodex status` shows the relay link.
 - **`clodex start` waits for the relay, or `clodex status` shows `relay link: reconnecting`.** The detail says why. "did not accept this computer's secret" or "run `clodex setup`" means the relay and this computer disagree (for example after deleting `relay.secret`): run `clodex setup` again. Otherwise check the network; the runtime log is `~/.local/state/clodex/daemon.log`.

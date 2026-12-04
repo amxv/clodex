@@ -47,6 +47,7 @@ function agent(id: string, index: number): ApiAgent {
   }
   return {
     id,
+    app: 'claude',
     first_seen_at_ms: 1_000 + index * 100,
     last_seen_at_ms: Date.now() - index * 10_000,
     seen_in_current_runtime: true,

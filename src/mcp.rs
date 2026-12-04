@@ -1,4 +1,4 @@
-//! The MCP server, run in process: the relay passes each claude.ai request
+//! The MCP server, run in process: the relay passes each claude.ai or Gemini request
 //! through the device link as raw bytes, and clodex answers it here with
 //! rmcp's streamable HTTP handler. Nothing listens on a network port; the
 //! only way in is the authenticated link that clodex opens to its relay.
@@ -38,14 +38,25 @@ pub struct McpServer {
     activity: Arc<Activity>,
 }
 
-/// The JSON-RPC method and id of a request body, if it is one.
-fn rpc_method(headers: &BTreeMap<String, String>, body: &[u8]) -> (Option<String>, Value) {
+/// The JSON-RPC method and id of a request body, if it is one, and the names
+/// (never the values) of its `_meta` keys, for the request log.
+fn rpc_method(headers: &BTreeMap<String, String>, body: &[u8]) -> (Option<String>, Value, String) {
     let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let method = headers
         .get("mcp-method")
         .cloned()
         .or_else(|| parsed["method"].as_str().map(str::to_owned));
-    (method, parsed["id"].clone())
+    let meta_keys = parsed["params"]["_meta"]
+        .as_object()
+        .map(|meta| {
+            meta.keys()
+                .take(12)
+                .map(|k| k.chars().take(60).collect::<String>())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default();
+    (method, parsed["id"].clone(), meta_keys)
 }
 
 /// The tool result for a call that arrives while clodex closes for an update.
@@ -68,9 +79,10 @@ fn restarting_reply(id: Value) -> McpReply {
 impl McpServer {
     pub fn new(engine: Arc<Engine>) -> Self {
         let activity = engine.activity.clone();
-        // claude.ai speaks stateless MCP (protocol 2026-07-28): no session ids,
-        // plain JSON responses. There is no listener, so the Host check that
-        // guards against DNS rebinding does not apply.
+        // claude.ai speaks stateless MCP (protocol 2026-07-28); Gemini speaks
+        // 2025-11-25 or older, with `initialize`, which is answered statelessly
+        // too: no session ids, plain JSON responses. There is no listener, so
+        // the Host check that guards against DNS rebinding does not apply.
         let config = StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
             .with_json_response(true)
@@ -87,7 +99,7 @@ impl McpServer {
     /// Answer one POST /mcp request. Logs carry no token or body.
     pub async fn handle(&self, headers: &BTreeMap<String, String>, body: Vec<u8>) -> McpReply {
         let started = Instant::now();
-        let (method, id) = rpc_method(headers, &body);
+        let (method, id, meta_keys) = rpc_method(headers, &body);
         // Only tool calls are work; discovery and tool lists are not.
         let _call = if method.as_deref() == Some("tools/call") {
             match self.activity.begin_call() {
@@ -117,8 +129,9 @@ impl McpServer {
                 .collect()
         };
         tracing::info!(
-            status = reply.status, mcp_method = %field("mcp-method"), tool = %field("mcp-name"),
-            client = %field("x-anthropic-client"), cf_ray = %field("cf-ray"),
+            status = reply.status, rpc_method = %method.as_deref().unwrap_or("-"), tool = %field("mcp-name"),
+            app = %field(crate::client::CLIENT_HEADER), client = %field("x-anthropic-client"),
+            protocol = %field("mcp-protocol-version"), meta_keys = %meta_keys, cf_ray = %field("cf-ray"),
             origin_ms = started.elapsed().as_millis() as u64,
             "request"
         );

@@ -70,7 +70,7 @@ pub async fn run(paths: &Paths, opts: SetupOptions) -> Result<Config> {
     let interactive = interactive();
 
     println!(
-        "clodex connects claude.ai to this computer through a small relay that runs in your own"
+        "clodex connects claude.ai or Gemini to this computer through a small relay that runs in your own"
     );
     println!("free Cloudflare account. No domain, payment card or extra software is needed.\n");
 
@@ -363,7 +363,7 @@ async fn finish(
     }
     if connections > 0 {
         println!(
-            "\nclaude.ai is already connected to this relay ({connections} connection{}); nothing else to do there.",
+            "\nA chat app is already connected to this relay ({connections} connection{}); nothing else to do there.",
             if connections == 1 { "" } else { "s" }
         );
         println!("To connect again from somewhere else, run `clodex pair` for a new code.");
@@ -381,6 +381,12 @@ async fn finish(
         println!(
             "     It works once, within {} minutes. `clodex pair` prints a new one.",
             code.expires_in / 60
+        );
+        println!(
+            "\nOr in Gemini (gemini.google.com), open Settings > Connected Apps, click \"Add a custom"
+        );
+        println!(
+            "app\", paste the same URL and click Next. Enter a pairing code on the page that opens."
         );
         open(CLAUDE_CONNECTORS_URL, open_pages);
     }

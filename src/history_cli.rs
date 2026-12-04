@@ -111,10 +111,11 @@ fn print_line(inv: &Invocation) {
         .map(|c| format!(" exit {c}"))
         .unwrap_or_default();
     println!(
-        "{}  {:>5}  [{}] {:<8} {:<10} {:>6}{}  {}",
+        "{}  {:>5}  [{} {:<6}] {:<8} {:<10} {:>6}{}  {}",
         format_utc(inv.started_at),
         inv.seq,
         inv.conversation,
+        inv.app.as_str(),
         inv.tool,
         inv.status.as_str(),
         duration,

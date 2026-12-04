@@ -14,6 +14,7 @@ import {
 
 function agent(id: string, firstSeen: number, current = true): ApiAgent {
   return {
+    app: 'claude',
     id,
     first_seen_at_ms: firstSeen,
     last_seen_at_ms: firstSeen + 10,

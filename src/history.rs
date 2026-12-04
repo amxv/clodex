@@ -48,7 +48,7 @@ pub struct History {
 }
 
 const COLUMNS: &str = "id, seq, runtime_id, conversation, tool, summary, description, input, status,
-    started_at, finished_at, exit_code, task_id, cwd, result, diff, output_chars, output_incomplete, extra";
+    started_at, finished_at, exit_code, task_id, cwd, result, diff, output_chars, output_incomplete, extra, app";
 
 impl History {
     pub fn open(path: &Path) -> Result<Self> {
@@ -97,7 +97,8 @@ impl History {
                 diff TEXT,
                 output_chars INTEGER NOT NULL DEFAULT 0,
                 output_incomplete INTEGER NOT NULL DEFAULT 0,
-                extra TEXT
+                extra TEXT,
+                app TEXT NOT NULL DEFAULT 'claude'
             );
             CREATE INDEX IF NOT EXISTS invocations_started ON invocations(started_at, seq);
             CREATE INDEX IF NOT EXISTS invocations_conversation ON invocations(conversation, started_at, seq);
@@ -115,6 +116,17 @@ impl History {
                 PRIMARY KEY (conversation, scope)
             ) WITHOUT ROWID;",
         )?;
+        // History from before Gemini support has no `app` column; all of it is claude.ai's.
+        let has_app: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('invocations') WHERE name = 'app'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_app {
+            conn.execute_batch(
+                "ALTER TABLE invocations ADD COLUMN app TEXT NOT NULL DEFAULT 'claude'",
+            )?;
+        }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -177,8 +189,8 @@ impl History {
         self.lock().execute(
             "INSERT INTO invocations (id, seq, runtime_id, conversation, tool, summary, description, input,
                 status, started_at, finished_at, exit_code, task_id, cwd, result, diff, output_chars,
-                output_incomplete, extra)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                output_incomplete, extra, app)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
              ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status, finished_at = excluded.finished_at,
                 exit_code = excluded.exit_code, task_id = excluded.task_id, cwd = excluded.cwd,
@@ -204,6 +216,7 @@ impl History {
                 inv.output_chars as i64,
                 inv.output_incomplete,
                 extra,
+                inv.app.as_str(),
             ],
         )?;
         Ok(())
@@ -415,11 +428,13 @@ fn row_to_invocation(r: &rusqlite::Row<'_>) -> rusqlite::Result<Invocation> {
     let status: String = r.get(8)?;
     let output_chars: i64 = r.get(16)?;
     let extra: Option<String> = r.get(18)?;
+    let app: String = r.get(19)?;
     Ok(Invocation {
         id: r.get(0)?,
         seq: r.get(1)?,
         runtime_id: r.get(2)?,
         conversation: r.get(3)?,
+        app: crate::client::ChatApp::parse(&app),
         tool: r.get(4)?,
         summary: r.get(5)?,
         description: r.get(6)?,
@@ -438,4 +453,50 @@ fn row_to_invocation(r: &rusqlite::Row<'_>) -> rusqlite::Result<Invocation> {
             .and_then(|e| serde_json::from_str(&e).ok())
             .unwrap_or(serde_json::Value::Null),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::ChatApp;
+
+    #[test]
+    fn history_from_before_gemini_support_reads_as_claude_and_gains_the_app_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite");
+        {
+            // The 0.3 schema: no `app` column.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE invocations (
+                    id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, runtime_id TEXT NOT NULL,
+                    conversation TEXT NOT NULL, tool TEXT NOT NULL, summary TEXT NOT NULL,
+                    description TEXT, input TEXT NOT NULL, status TEXT NOT NULL,
+                    started_at INTEGER NOT NULL, finished_at INTEGER, exit_code INTEGER,
+                    task_id TEXT, cwd TEXT, result TEXT, diff TEXT,
+                    output_chars INTEGER NOT NULL DEFAULT 0,
+                    output_incomplete INTEGER NOT NULL DEFAULT 0, extra TEXT);
+                 INSERT INTO invocations (id, seq, runtime_id, conversation, tool, summary, input, status, started_at)
+                 VALUES ('inv-old', 1, 'rt', 'k3fz', 'Bash', 'ls', '{}', 'ok', 1000);",
+            )
+            .unwrap();
+        }
+        let history = History::open(&path).unwrap();
+        let old = history.get("inv-old").unwrap().unwrap();
+        assert_eq!(old.app, ChatApp::Claude);
+
+        let mut new = old.clone();
+        new.id = "inv-new".into();
+        new.seq = 2;
+        new.conversation = "gemo".into();
+        new.app = ChatApp::Gemini;
+        history.save(&new).unwrap();
+        drop(history);
+        // Opening again finds the column already there.
+        let history = History::open(&path).unwrap();
+        assert_eq!(
+            history.get("inv-new").unwrap().unwrap().app,
+            ChatApp::Gemini
+        );
+    }
 }

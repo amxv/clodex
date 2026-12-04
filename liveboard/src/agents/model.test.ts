@@ -11,6 +11,7 @@ import {
 
 const fixture: ApiAgent = {
   id: 'k7m2',
+  app: 'claude',
   first_seen_at_ms: 1,
   last_seen_at_ms: 90_000,
   seen_in_current_runtime: true,

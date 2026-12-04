@@ -1,7 +1,24 @@
 // Small helpers shared by the entry Worker, the OAuth endpoints and the relay.
 
-/** The only redirect URI a client may register: claude.ai's OAuth callback. */
-export const CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+/** claude.ai's OAuth callback: the one redirect URI a claude.ai client may register. */
+export const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+
+/**
+ * Gemini's OAuth redirect URIs, as Google documents them for Connected Apps
+ * (developers.google.com/connected-apps/mcp/oauth):
+ * `https://oauth-redirect{,-sandbox,-test}.googleusercontent.com/{r,a}/*`.
+ * The `*` is one path segment (Gemini uses `user_bound_custom-mcp-...`), so it
+ * matches exactly one segment of URL-safe characters: no further path, query,
+ * fragment, user info, port, or dot segments.
+ */
+const GEMINI_REDIRECT = /^https:\/\/oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com\/[ra]\/[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,199}$/;
+
+/** Which chat app a redirect URI belongs to: "claude", "gemini", or null if it is not allowed. */
+export function redirectClient(uri) {
+  if (uri === CLAUDE_CALLBACK) return "claude";
+  if (typeof uri === "string" && GEMINI_REDIRECT.test(uri)) return "gemini";
+  return null;
+}
 
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder();

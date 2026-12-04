@@ -1,14 +1,20 @@
 // OAuth 2.1 for the clodex relay, kept small on purpose (no library): dynamic
-// client registration pinned to claude.ai's callback, an authorize page that
+// client registration pinned to an exact allowlist of redirect URIs (claude.ai's
+// callback and Gemini's documented Google redirects), an authorize page that
 // asks for the one-time pairing code clodex shows on the owner's computer,
 // PKCE S256, opaque access and refresh tokens, and revocation.
+//
+// Each registered client belongs to one chat app ("claude" or "gemini"),
+// decided by its redirect URIs. The relay tells clodex which app a tool call
+// came from, and Gemini clients get the non-rotating refresh tokens Google
+// requires.
 //
 // Every secret (client secrets, consent cookies, pairing codes, authorization
 // codes, tokens) is stored only as a SHA-256 hash in the Durable Object's
 // SQLite database. SQL calls are synchronous, so a check-then-delete runs
 // without interleaving: codes and pairing codes are single use.
 
-import { CALLBACK, b64url, encoder, jsonResponse, randomToken, sameSecret, sha256 } from "./common.js";
+import { CLAUDE_CALLBACK, b64url, encoder, jsonResponse, randomToken, redirectClient, sameSecret, sha256 } from "./common.js";
 
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -20,17 +26,52 @@ export const PAIRING_TTL_MS = 10 * 60 * 1000;
 const PAIRING_MAX_FAILURES = 5;
 const UNUSED_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_UNUSED_CLIENTS = 100;
+const MAX_REDIRECT_URIS = 8;
 const CONSENT_COOKIE = "__Host-clodex-consent";
 const PAIRING_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 export const SCHEMA = `
-CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY, secret_hash TEXT, name TEXT, created INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS consents (handle TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, client_id TEXT NOT NULL, challenge TEXT NOT NULL, state TEXT, resource TEXT, expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS codes (hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, challenge TEXT NOT NULL, resource TEXT, grant_id TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY, secret_hash TEXT, name TEXT, created INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, redirect_uris TEXT, app TEXT);
+CREATE TABLE IF NOT EXISTS consents (handle TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, client_id TEXT NOT NULL, challenge TEXT NOT NULL, state TEXT, resource TEXT, expires INTEGER NOT NULL, redirect_uri TEXT);
+CREATE TABLE IF NOT EXISTS codes (hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, challenge TEXT NOT NULL, resource TEXT, grant_id TEXT NOT NULL, expires INTEGER NOT NULL, redirect_uri TEXT);
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, client_id TEXT NOT NULL, grant_id TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pairing (id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL, expires INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
+
+/**
+ * Columns added after the first release. Rows from before them have NULLs,
+ * which mean what every client was then: claude.ai with its one callback.
+ */
+const SCHEMA_VERSION = "2";
+const UPGRADES = [
+  "ALTER TABLE clients ADD COLUMN redirect_uris TEXT",
+  "ALTER TABLE clients ADD COLUMN app TEXT",
+  "ALTER TABLE consents ADD COLUMN redirect_uri TEXT",
+  "ALTER TABLE codes ADD COLUMN redirect_uri TEXT",
+];
+
+/** Bring an older relay database up to date. Cheap after the first run: one read. */
+export function migrate(sql) {
+  if (first(sql, "SELECT value FROM meta WHERE key = 'schema'")?.value === SCHEMA_VERSION) return;
+  for (const statement of UPGRADES) {
+    try {
+      sql.exec(statement);
+    } catch {
+      // The column exists already (a database created with the current SCHEMA).
+    }
+  }
+  sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)", SCHEMA_VERSION);
+}
+
+/** A client row's chat app and redirect URIs (rows from before 0.4 are claude.ai's). */
+function clientApp(row) {
+  return row.app ?? "claude";
+}
+
+function clientRedirects(row) {
+  return row.redirect_uris ? JSON.parse(row.redirect_uris) : [CLAUDE_CALLBACK];
+}
 
 function oauthError(error, description, status = 400) {
   return jsonResponse({ error, error_description: description }, status);
@@ -42,26 +83,42 @@ function first(sql, query, ...args) {
 
 // ---------------------------------------------------------------- tokens
 
-/** Is this bearer token a live access token? Used on every MCP request. */
-export async function validAccess(sql, token) {
-  if (!token || token.length > 200) return false;
+/**
+ * The chat app ("claude" or "gemini") a live access token was issued to, or
+ * null if the token is not a live access token. Used on every MCP request.
+ */
+export async function accessApp(sql, token) {
+  if (!token || token.length > 200) return null;
   const hash = await sha256(token);
-  const row = first(sql, "SELECT expires FROM tokens WHERE hash = ? AND kind = 'access'", hash);
-  return !!row && row.expires > Date.now();
+  const row = first(sql,
+    "SELECT tokens.expires, clients.app FROM tokens LEFT JOIN clients ON clients.id = tokens.client_id WHERE tokens.hash = ? AND tokens.kind = 'access'",
+    hash);
+  if (!row || row.expires <= Date.now()) return null;
+  return row.app ?? "claude";
 }
 
-async function issueTokens(sql, clientId, grantId) {
+/**
+ * Issue a new access token and a new refresh token, or, with `keepRefresh`,
+ * a new access token while the refresh token the client sent stays the same
+ * and lives another REFRESH_TTL_MS (Google's "persistent linking").
+ */
+async function issueTokens(sql, clientId, grantId, keepRefresh = null) {
   const now = Date.now();
   sql.exec("DELETE FROM tokens WHERE expires < ?", now);
   sql.exec("DELETE FROM codes WHERE expires < ?", now);
   sql.exec("DELETE FROM consents WHERE expires < ?", now);
   const access = randomToken();
-  const refresh = randomToken();
-  const [accessHash, refreshHash] = await Promise.all([sha256(access), sha256(refresh)]);
   sql.exec("INSERT INTO tokens (hash, kind, client_id, grant_id, expires) VALUES (?, 'access', ?, ?, ?)",
-    accessHash, clientId, grantId, now + ACCESS_TTL_MS);
-  sql.exec("INSERT INTO tokens (hash, kind, client_id, grant_id, expires) VALUES (?, 'refresh', ?, ?, ?)",
-    refreshHash, clientId, grantId, now + REFRESH_TTL_MS);
+    await sha256(access), clientId, grantId, now + ACCESS_TTL_MS);
+  let refresh;
+  if (keepRefresh) {
+    refresh = keepRefresh.token;
+    sql.exec("UPDATE tokens SET expires = ? WHERE hash = ?", now + REFRESH_TTL_MS, keepRefresh.hash);
+  } else {
+    refresh = randomToken();
+    sql.exec("INSERT INTO tokens (hash, kind, client_id, grant_id, expires) VALUES (?, 'refresh', ?, ?, ?)",
+      await sha256(refresh), clientId, grantId, now + REFRESH_TTL_MS);
+  }
   return jsonResponse({
     access_token: access,
     token_type: "Bearer",
@@ -80,10 +137,15 @@ export async function register(sql, request) {
   } catch {
     return oauthError("invalid_client_metadata", "Body must be JSON.");
   }
+  // Every redirect URI must be on the allowlist, and all of one chat app.
   const uris = meta?.redirect_uris;
-  if (!Array.isArray(uris) || uris.length !== 1 || uris[0] !== CALLBACK) {
-    return oauthError("invalid_redirect_uri", "Only the claude.ai callback can register.");
+  const apps = Array.isArray(uris) && uris.length >= 1 && uris.length <= MAX_REDIRECT_URIS && new Set(uris).size === uris.length
+    ? new Set(uris.map(redirectClient))
+    : null;
+  if (!apps || apps.has(null) || apps.size !== 1) {
+    return oauthError("invalid_redirect_uri", "Only claude.ai's callback or Gemini's Google redirect addresses can register.");
   }
+  const [app] = apps;
   const grants = meta.grant_types ?? ["authorization_code", "refresh_token"];
   if (!Array.isArray(grants) || grants.some(g => g !== "authorization_code" && g !== "refresh_token")) {
     return oauthError("invalid_client_metadata", "Unsupported grant_types.");
@@ -104,12 +166,12 @@ export async function register(sql, request) {
   const id = "clodex-" + randomToken(16);
   const secret = method === "none" ? null : randomToken();
   const name = typeof meta.client_name === "string" ? meta.client_name.slice(0, 100) : null;
-  sql.exec("INSERT INTO clients (id, secret_hash, name, created) VALUES (?, ?, ?, ?)",
-    id, secret && await sha256(secret), name, now);
+  sql.exec("INSERT INTO clients (id, secret_hash, name, created, redirect_uris, app) VALUES (?, ?, ?, ?, ?, ?)",
+    id, secret && await sha256(secret), name, now, JSON.stringify(uris), app);
   const body = {
     client_id: id,
     client_id_issued_at: Math.floor(now / 1000),
-    redirect_uris: [CALLBACK],
+    redirect_uris: uris,
     grant_types: grants,
     response_types: ["code"],
     token_endpoint_auth_method: method,
@@ -168,9 +230,12 @@ const PAGE_HEADERS = {
   "referrer-policy": "same-origin",
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
+  // The pairing form only ever posts to the relay itself (see returnPage).
   "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
+
+const APP_NAMES = { claude: { model: "Claude", site: "claude.ai" }, gemini: { model: "Gemini", site: "Gemini" } };
 
 function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -183,9 +248,9 @@ ${body}</html>`;
   return new Response(html, { status, headers: { ...PAGE_HEADERS, ...extraHeaders } });
 }
 
-function pairingForm(handle, error) {
-  return `<h1>Connect Claude to your computer</h1>
-<p>Enter the pairing code clodex shows on your computer. Run <code>clodex pair</code> in a terminal, or choose <b>Connect claude.ai</b> in the clodex menu bar.</p>
+function pairingForm(handle, app, error) {
+  return `<h1>Connect ${APP_NAMES[app].model} to your computer</h1>
+<p>Enter the pairing code clodex shows on your computer. Run <code>clodex pair</code> in a terminal, or choose <b>Connect claude.ai or Gemini</b> in the clodex menu bar.</p>
 ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/authorize">
 <input type="hidden" name="handle" value="${escapeHtml(handle)}">
@@ -197,7 +262,7 @@ ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 }
 
 function badRequest(message) {
-  return page("clodex", `<h1>This sign-in link is not valid</h1><p>${escapeHtml(message)}</p><p>Start again from claude.ai: Settings, Connectors, then Connect.</p>`, 400);
+  return page("clodex", `<h1>This sign-in link is not valid</h1><p>${escapeHtml(message)}</p><p>Start again from the clodex connector in claude.ai or Gemini settings.</p>`, 400);
 }
 
 function resourceAllowed(resource, origin) {
@@ -207,9 +272,10 @@ function resourceAllowed(resource, origin) {
 export async function authorizePage(sql, request, origin) {
   const params = new URL(request.url).searchParams;
   const clientId = params.get("client_id");
-  const client = clientId && first(sql, "SELECT id FROM clients WHERE id = ?", clientId);
-  if (!client) return badRequest("Unknown client. claude.ai may need to connect again.");
-  if (params.get("redirect_uri") !== CALLBACK) return badRequest("Unexpected redirect address.");
+  const client = clientId && first(sql, "SELECT id, redirect_uris, app FROM clients WHERE id = ?", clientId);
+  if (!client) return badRequest("Unknown client. The chat app may need to connect again.");
+  const redirectUri = params.get("redirect_uri");
+  if (!clientRedirects(client).includes(redirectUri)) return badRequest("Unexpected redirect address.");
   if (params.get("response_type") !== "code") return badRequest("Unsupported response type.");
   const challenge = params.get("code_challenge") ?? "";
   if (params.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
@@ -220,9 +286,9 @@ export async function authorizePage(sql, request, origin) {
   const handle = randomToken(16);
   const binding = randomToken();
   sql.exec("DELETE FROM consents WHERE expires < ?", Date.now());
-  sql.exec("INSERT INTO consents (handle, binding_hash, client_id, challenge, state, resource, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    handle, await sha256(binding), clientId, challenge, params.get("state"), resource, Date.now() + CONSENT_TTL_MS);
-  return page("Connect clodex", pairingForm(handle), 200, {
+  sql.exec("INSERT INTO consents (handle, binding_hash, client_id, challenge, state, resource, expires, redirect_uri) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    handle, await sha256(binding), clientId, challenge, params.get("state"), resource, Date.now() + CONSENT_TTL_MS, redirectUri);
+  return page("Connect clodex", pairingForm(handle, clientApp(client)), 200, {
     "set-cookie": `${CONSENT_COOKIE}=${binding}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${CONSENT_TTL_MS / 1000}`,
   });
 }
@@ -247,14 +313,16 @@ export async function authorizeSubmit(sql, request, origin) {
     return badRequest("The form could not be read.");
   }
   const handle = String(form.get("handle") ?? "");
-  const consent = first(sql, "SELECT * FROM consents WHERE handle = ?", handle);
+  const consent = first(sql,
+    "SELECT consents.*, clients.app FROM consents LEFT JOIN clients ON clients.id = consents.client_id WHERE consents.handle = ?", handle);
   if (!consent || consent.expires < Date.now()) {
-    return badRequest("This page expired. Connect again from claude.ai.");
+    return badRequest("This page expired. Connect again from the chat app.");
   }
   const binding = cookie(request, CONSENT_COOKIE);
   if (!binding || !sameSecret(await sha256(binding), consent.binding_hash)) {
-    return badRequest("This page was opened in another browser. Connect again from claude.ai.");
+    return badRequest("This page was opened in another browser. Connect again from the chat app.");
   }
+  const redirectUri = consent.redirect_uri ?? CLAUDE_CALLBACK;
   const verdict = await consumePairingCode(sql, form.get("code"));
   if (verdict !== "ok") {
     const message = {
@@ -262,25 +330,34 @@ export async function authorizeSubmit(sql, request, origin) {
       expired: "No pairing code is waiting, or it expired. Get a new one with `clodex pair` and enter it here.",
       locked: "Too many wrong codes, so this code no longer works. Get a new one with `clodex pair`.",
     }[verdict];
-    return page("Connect clodex", pairingForm(handle, message), 403);
+    return page("Connect clodex", pairingForm(handle, clientApp(consent), message), 403);
   }
   sql.exec("DELETE FROM consents WHERE handle = ?", handle);
   sql.exec("UPDATE clients SET used = 1 WHERE id = ?", consent.client_id);
   const code = randomToken();
-  sql.exec("INSERT INTO codes (hash, client_id, challenge, resource, grant_id, expires) VALUES (?, ?, ?, ?, ?, ?)",
-    await sha256(code), consent.client_id, consent.challenge, consent.resource, randomToken(12), Date.now() + CODE_TTL_MS);
-  const target = new URL(CALLBACK);
+  sql.exec("INSERT INTO codes (hash, client_id, challenge, resource, grant_id, expires, redirect_uri) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    await sha256(code), consent.client_id, consent.challenge, consent.resource, randomToken(12), Date.now() + CODE_TTL_MS, redirectUri);
+  const target = new URL(redirectUri);
   target.searchParams.set("code", code);
   if (consent.state !== null) target.searchParams.set("state", consent.state);
   target.searchParams.set("iss", origin);
-  return new Response(null, {
-    status: 303,
-    headers: {
-      location: target.toString(),
-      "cache-control": "no-store",
-      "referrer-policy": "same-origin",
-      "set-cookie": `${CONSENT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
-    },
+  return returnPage(target.toString(), clientApp(consent));
+}
+
+/**
+ * Send the browser back to the chat app with its code. A plain page that
+ * forwards itself, not a redirect of the form post: Chrome applies the form's
+ * `form-action` CSP to every hop of a redirect after a form submission, and
+ * Google's redirect address forwards on to other Google addresses, which that
+ * CSP (rightly) does not list. A page's own navigation is not bound by it.
+ */
+function returnPage(target, app) {
+  const name = APP_NAMES[app].site;
+  const href = escapeHtml(target);
+  return page("Connected", `<meta http-equiv="refresh" content="0;url=${href}">
+<h1>Connected</h1>
+<p>Returning you to ${name}. If nothing happens, <a id="continue" href="${href}">continue to ${name}</a>.</p>`, 200, {
+    "set-cookie": `${CONSENT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
   });
 }
 
@@ -300,12 +377,12 @@ async function authenticateClient(sql, request, form) {
     }
   }
   if (!id) return null;
-  const client = first(sql, "SELECT id, secret_hash FROM clients WHERE id = ?", id);
+  const client = first(sql, "SELECT id, secret_hash, app FROM clients WHERE id = ?", id);
   if (!client) return null;
   if (client.secret_hash) {
     if (!secret || !sameSecret(await sha256(secret), client.secret_hash)) return null;
   }
-  return client.id;
+  return client;
 }
 
 async function pkceMatches(verifier, challenge) {
@@ -322,8 +399,9 @@ export async function token(sql, request, origin) {
   } catch {
     return oauthError("invalid_request", "Expected a form body.");
   }
-  const clientId = await authenticateClient(sql, request, form);
-  if (!clientId) return oauthError("invalid_client", "Unknown client or wrong credentials.", 401);
+  const client = await authenticateClient(sql, request, form);
+  if (!client) return oauthError("invalid_client", "Unknown client or wrong credentials.", 401);
+  const clientId = client.id;
   const grant = form.get("grant_type");
   if (grant === "authorization_code") {
     const code = String(form.get("code") ?? "");
@@ -334,7 +412,7 @@ export async function token(sql, request, origin) {
       return oauthError("invalid_grant", "The authorization code is invalid, expired or already used.");
     }
     const redirect = form.get("redirect_uri");
-    if (redirect !== null && redirect !== CALLBACK) return oauthError("invalid_grant", "redirect_uri does not match.");
+    if (redirect !== null && redirect !== (row.redirect_uri ?? CLAUDE_CALLBACK)) return oauthError("invalid_grant", "redirect_uri does not match.");
     const resource = form.get("resource");
     if (resource !== null && !resourceAllowed(resource, origin)) return oauthError("invalid_target", "Unexpected resource.");
     if (!await pkceMatches(String(form.get("code_verifier") ?? ""), row.challenge)) {
@@ -343,11 +421,16 @@ export async function token(sql, request, origin) {
     return issueTokens(sql, clientId, row.grant_id);
   }
   if (grant === "refresh_token") {
-    const hash = await sha256(String(form.get("refresh_token") ?? ""));
+    const supplied = String(form.get("refresh_token") ?? "");
+    const hash = await sha256(supplied);
     const row = first(sql, "SELECT * FROM tokens WHERE hash = ? AND kind = 'refresh'", hash);
     if (!row || row.expires < Date.now() || row.client_id !== clientId) {
       return oauthError("invalid_grant", "The refresh token is invalid or expired.");
     }
+    // Google requires that a refresh does not rotate the refresh token
+    // (developers.google.com/connected-apps/mcp/oauth, "Refresh"). claude.ai's
+    // rotate, with a short grace period for concurrent refreshes.
+    if (clientApp(client) === "gemini") return issueTokens(sql, clientId, row.grant_id, { token: supplied, hash });
     sql.exec("UPDATE tokens SET expires = MIN(expires, ?) WHERE hash = ?", Date.now() + REFRESH_GRACE_MS, hash);
     return issueTokens(sql, clientId, row.grant_id);
   }
@@ -363,10 +446,10 @@ export async function revoke(sql, request) {
   } catch {
     return oauthError("invalid_request", "Expected a form body.");
   }
-  const clientId = await authenticateClient(sql, request, form);
-  if (!clientId) return oauthError("invalid_client", "Unknown client or wrong credentials.", 401);
+  const client = await authenticateClient(sql, request, form);
+  if (!client) return oauthError("invalid_client", "Unknown client or wrong credentials.", 401);
   const row = first(sql, "SELECT grant_id, client_id FROM tokens WHERE hash = ?", await sha256(String(form.get("token") ?? "")));
-  if (row && row.client_id === clientId) sql.exec("DELETE FROM tokens WHERE grant_id = ?", row.grant_id);
+  if (row && row.client_id === client.id) sql.exec("DELETE FROM tokens WHERE grant_id = ?", row.grant_id);
   return new Response(null, { status: 200 });
 }
 

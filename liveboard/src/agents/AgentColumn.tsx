@@ -8,7 +8,7 @@ import {
   type JSX,
 } from 'solid-js'
 
-import type { ApiAgent } from '../api/client'
+import { CHAT_APP_NAMES, type ApiAgent } from '../api/client'
 import {
   ChevronUpIcon,
   CheckIcon,
@@ -93,7 +93,7 @@ export function AgentColumn(props: AgentColumnProps) {
         '--column-weight': String(props.weight),
         '--column-order': String(props.order),
       }}
-      aria-label={`Agent ${props.agent.id}${props.alias ? `, ${props.alias}` : ''}`}
+      aria-label={`Agent ${props.agent.id} (${CHAT_APP_NAMES[props.agent.app]})${props.alias ? `, ${props.alias}` : ''}`}
     >
       <header class="agent-header">
         <div class="agent-header-topline">
@@ -117,6 +117,9 @@ export function AgentColumn(props: AgentColumnProps) {
                     <strong class="agent-alias">{props.alias}</strong>
                   </Show>
                   <code class="agent-id">{props.agent.id}</code>
+                  <span class={`agent-app agent-app-${props.agent.app}`} title={`A ${CHAT_APP_NAMES[props.agent.app]} chat`}>
+                    {CHAT_APP_NAMES[props.agent.app]}
+                  </span>
                   <button
                     type="button"
                     class="icon-button identity-edit"

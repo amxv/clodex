@@ -370,7 +370,7 @@ pub async fn spawn_job(
 }
 
 /// The recorded result of a command whose call was cancelled.
-pub const CANCELLED: &str = "Cancelled: claude.ai stopped waiting for this call (the user stopped it, or the connection closed), so clodex stopped the command and everything it started.";
+pub const CANCELLED: &str = "Cancelled: the chat app stopped waiting for this call (the user stopped it, or the connection closed), so clodex stopped the command and everything it started.";
 
 pub fn describe_end(end: JobEnd) -> String {
     if end.killed {

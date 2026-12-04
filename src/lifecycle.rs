@@ -228,7 +228,7 @@ pub async fn stop(paths: &Paths) -> Result<()> {
     while Instant::now() < deadline {
         if running(paths).await?.is_none() && lock_is_free(paths) {
             println!(
-                "clodex stopped. claude.ai can no longer reach this computer; its tool calls now get a \"clodex is off\" reply."
+                "clodex stopped. claude.ai and Gemini can no longer reach this computer; their tool calls now get a \"clodex is off\" reply."
             );
             return Ok(());
         }

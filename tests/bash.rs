@@ -12,6 +12,7 @@ use common::*;
 
 fn req(command: &str) -> BashRequest {
     BashRequest {
+        app: Default::default(),
         command: command.to_owned(),
         timeout_ms: None,
         description: None,
@@ -89,6 +90,7 @@ async fn sleep_commands_are_stopped_at_their_timeout() {
         &t.engine,
         "c",
         BashRequest {
+            app: Default::default(),
             command: "sleep 30".into(),
             timeout_ms: Some(300.0),
             description: None,
@@ -110,6 +112,7 @@ async fn other_commands_move_to_the_background_at_their_timeout() {
         &t.engine,
         "c",
         BashRequest {
+            app: Default::default(),
             command: "echo started; sleep 2; echo finished".into(),
             timeout_ms: Some(500.0),
             description: Some("Slow job".into()),
@@ -145,6 +148,7 @@ async fn background_tasks_run_and_stop() {
         &t.engine,
         "c",
         BashRequest {
+            app: Default::default(),
             command: "sleep 60 & sleep 60; echo never".into(),
             timeout_ms: None,
             description: Some("Long sleeper".into()),

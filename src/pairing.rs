@@ -21,7 +21,7 @@ pub async fn new_code(paths: &Paths, config: &Config) -> Result<PairingCode> {
 pub fn print_code(code: &PairingCode, config: &Config) {
     println!("Pairing code: {}", code.code);
     println!(
-        "It works once, within {} minutes. In claude.ai, click Connect on the clodex connector",
+        "It works once, within {} minutes. In claude.ai or Gemini, connect the clodex connector",
         code.expires_in / 60
     );
     println!(
@@ -50,7 +50,7 @@ pub async fn disconnect(paths: &Paths, yes: bool) -> Result<()> {
         if !std::io::stdin().is_terminal() {
             bail!("pass --yes to disconnect without a prompt");
         }
-        print!("Disconnect every claude.ai connection to this computer? [y/N] ");
+        print!("Disconnect every claude.ai and Gemini connection to this computer? [y/N] ");
         std::io::stdout().flush()?;
         let mut answer = String::new();
         std::io::stdin().lock().read_line(&mut answer)?;
@@ -61,11 +61,11 @@ pub async fn disconnect(paths: &Paths, yes: bool) -> Result<()> {
     }
     let revoked = api(paths, &config)?.revoke_all().await?;
     println!(
-        "Disconnected {revoked} claude.ai connection{}. Every token the relay issued is revoked.",
+        "Disconnected {revoked} connection{}. Every token the relay issued is revoked.",
         if revoked == 1 { "" } else { "s" }
     );
     println!(
-        "To connect again, click Connect on the clodex connector in claude.ai and enter a code from `clodex pair`."
+        "To connect again, connect the clodex connector in claude.ai or Gemini and enter a code from `clodex pair`."
     );
     Ok(())
 }

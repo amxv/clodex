@@ -114,6 +114,7 @@ describe('Liveboard browser bootstrap', () => {
             runtime_id: 'runtime-focused',
             agent: {
               id: 'k7m2',
+              app: 'claude',
               first_seen_at_ms: 1,
               last_seen_at_ms: 2,
               seen_in_current_runtime: true,

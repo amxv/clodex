@@ -68,7 +68,7 @@ export default {
       return env.RELAY.getByName("owner").fetch(request);
     }
     if (path === "/" && request.method === "GET") {
-      return new Response("clodex relay. Add " + env.ORIGIN + "/mcp as a custom connector in claude.ai.\n", {
+      return new Response("clodex relay. Add " + env.ORIGIN + "/mcp as a custom connector in claude.ai or a custom app in Gemini.\n", {
         headers: { "content-type": "text/plain; charset=utf-8" },
       });
     }

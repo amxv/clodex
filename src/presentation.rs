@@ -302,6 +302,7 @@ mod tests {
             seq: 7,
             runtime_id: "rt".into(),
             conversation: "ab12".into(),
+            app: Default::default(),
             tool: tool.into(),
             summary: "/w/f.txt".into(),
             description: None,

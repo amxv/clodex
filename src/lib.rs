@@ -1,9 +1,10 @@
-//! clodex: claude.ai -> the clodex relay (a Worker in the user's own
+//! clodex: claude.ai or Gemini -> the clodex relay (a Worker in the user's own
 //! Cloudflare account, with its own OAuth) -> an outbound WebSocket opened by
 //! clodex -> an in-process MCP server with Claude Code style tools.
 
 pub mod activity;
 pub mod autostart;
+pub mod client;
 pub mod clipboard;
 pub mod config;
 pub mod context;

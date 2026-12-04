@@ -10,7 +10,8 @@ use rmcp::model::{
     CallToolResult, ContentBlock, Implementation, RequestMetaObject, ServerCapabilities,
     ServerConfig,
 };
-use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -18,6 +19,7 @@ use super::Engine;
 use super::bash::{BashRequest, ToolOutput, run_bash, task_stop};
 use super::files::{EditRequest, ReadOutput, ReadRequest, edit, read};
 use super::text::cap_result;
+use crate::client::{CLIENT_HEADER, ChatApp};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct BashInput {
@@ -132,15 +134,43 @@ impl ClodexTools {
     }
 }
 
-fn conversation_of(meta: &RequestMetaObject) -> String {
-    super::conversation_label(&meta.0.0)
+/// The chat app of a request, which the relay sends in `x-clodex-client`
+/// (see `crate::client`).
+fn app_of(ctx: &RequestContext<RoleServer>) -> ChatApp {
+    ChatApp::from_header(
+        ctx.extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.headers.get(CLIENT_HEADER))
+            .and_then(|value| value.to_str().ok()),
+    )
+}
+
+/// Gemini drops image content from tool results (it reached the model as `{}`,
+/// observed 2026-12-04), so it gets this note instead of the image.
+fn image_not_shown(mime: &str, base64_len: usize) -> String {
+    format!(
+        "This file is an image ({mime}, about {} KB). Gemini does not pass images that a tool \
+         returns on to the model, so clodex cannot show it here. Use Bash to inspect it instead \
+         (for example `file`, or `sips -g all` on macOS), or ask the user to attach it to the chat.",
+        (base64_len * 3 / 4).div_ceil(1024)
+    )
+}
+
+impl ClodexTools {
+    /// The calling conversation's id. Also records its chat app.
+    fn conversation(&self, meta: &RequestMetaObject, ctx: &RequestContext<RoleServer>) -> String {
+        let app = app_of(ctx);
+        let conversation = super::conversation_label(&meta.0.0, app);
+        self.engine.recorder.note_app(&conversation, app);
+        conversation
+    }
 }
 
 #[tool_router]
 impl ClodexTools {
     #[tool(
         name = "Bash",
-        description = "Executes a bash command on the USER'S OWN COMPUTER (their real machine, reached through clodex), not in a sandbox or code-execution container. Commands have real, persistent effects on the user's files and system.\n\nUsage notes:\n- The working directory persists between commands in this conversation: a `cd` in a command that exits 0 carries over to the next command. Environment variables and shell state do not persist. It starts in the directory clodex was started from (see the server instructions).\n- Always quote file paths that contain spaces with double quotes. Prefer absolute paths.\n- The command must be non-interactive: stdin is closed, so anything that prompts fails. Use flags like --yes or -y.\n- timeout is in milliseconds: default 120000 (2 minutes), max 200000 (200 seconds), because claude.ai ends a tool call at 230 seconds. A command that is still running at its timeout is moved to the background instead of being stopped (unless it starts with `sleep`); the result gives its task ID and output file. If the call is cancelled instead (the user stops it), the command and everything it started are stopped.\n- run_in_background: true starts the command as a background task and returns at once with its task ID and the path of the file its output is written to. Read that file with the Read tool to check progress; a line `[clodex] background command exited with code N` is appended when it ends. Stop it with TaskStop. Use this for dev servers, watchers and builds that may take longer than about 3 minutes.\n- stdout and stderr are combined. Output over 30000 characters is saved to a file and the result shows its path and a preview; read the rest with Read.\n- Prefer the Read and Edit tools over cat/head/tail and sed/awk for reading and changing files. Create new files or replace whole files with a quoted heredoc (cat > file <<'EOF'); Read an existing file before replacing it.\n- Chain dependent commands with &&; use ; when later commands should run even if earlier ones fail.",
+        description = "Executes a bash command on the USER'S OWN COMPUTER (their real machine, reached through clodex), not in a sandbox or code-execution container. Commands have real, persistent effects on the user's files and system.\n\nUsage notes:\n- The working directory persists between commands in this conversation: a `cd` in a command that exits 0 carries over to the next command. Environment variables and shell state do not persist. It starts in the directory clodex was started from (see the server instructions).\n- Always quote file paths that contain spaces with double quotes. Prefer absolute paths.\n- The command must be non-interactive: stdin is closed, so anything that prompts fails. Use flags like --yes or -y.\n- timeout is in milliseconds. In claude.ai: default 120000 (2 minutes), max 200000 (200 seconds), because claude.ai ends a tool call at 230 seconds. In Gemini: default and max 50000 (50 seconds), because Gemini ends a tool call after about a minute. A command that is still running at its timeout is moved to the background instead of being stopped (unless it starts with `sleep`); the result gives its task ID and output file. If the call is cancelled instead (the user stops it), the command and everything it started are stopped.\n- run_in_background: true starts the command as a background task and returns at once with its task ID and the path of the file its output is written to. Read that file with the Read tool to check progress; a line `[clodex] background command exited with code N` is appended when it ends. Stop it with TaskStop. Use this for dev servers, watchers, and builds that may take longer than the timeout.\n- stdout and stderr are combined. Output over 30000 characters is saved to a file and the result shows its path and a preview; read the rest with Read.\n- Prefer the Read and Edit tools over cat/head/tail and sed/awk for reading and changing files. Create new files or replace whole files with a quoted heredoc (cat > file <<'EOF'); Read an existing file before replacing it.\n- Chain dependent commands with &&; use ; when later commands should run even if earlier ones fail.",
         annotations(
             title = "Bash on your computer",
             read_only_hint = false,
@@ -153,13 +183,15 @@ impl ClodexTools {
         &self,
         Parameters(input): Parameters<BashInput>,
         meta: RequestMetaObject,
+        ctx: RequestContext<RoleServer>,
         cancelled: CancellationToken,
     ) -> CallToolResult {
-        let conversation = conversation_of(&meta);
+        let conversation = self.conversation(&meta, &ctx);
         let run = run_bash(
             &self.engine,
             &conversation,
             BashRequest {
+                app: app_of(&ctx),
                 command: input.command,
                 timeout_ms: input.timeout,
                 description: input.description,
@@ -192,8 +224,9 @@ impl ClodexTools {
         &self,
         Parameters(input): Parameters<ReadInput>,
         meta: RequestMetaObject,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let conversation = conversation_of(&meta);
+        let conversation = self.conversation(&meta, &ctx);
         let engine = self.engine.clone();
         let conv = conversation.clone();
         let out = tokio::task::spawn_blocking(move || {
@@ -211,6 +244,10 @@ impl ClodexTools {
         .unwrap_or_else(|e| ReadOutput::Text(ToolOutput::error(format!("Read failed: {e}"))));
         match out {
             ReadOutput::Text(text) => self.respond(&conversation, text),
+            ReadOutput::Image { mime, base64 } if app_of(&ctx) == ChatApp::Gemini => self.respond(
+                &conversation,
+                ToolOutput::ok(image_not_shown(mime, base64.len())),
+            ),
             ReadOutput::Image { mime, base64 } => {
                 let mut content = vec![ContentBlock::image(base64, mime)];
                 self.attach_notices(&conversation, &mut content);
@@ -235,8 +272,9 @@ impl ClodexTools {
         &self,
         Parameters(input): Parameters<EditInput>,
         meta: RequestMetaObject,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let conversation = conversation_of(&meta);
+        let conversation = self.conversation(&meta, &ctx);
         let engine = self.engine.clone();
         let conv = conversation.clone();
         let out = tokio::task::spawn_blocking(move || {
@@ -271,8 +309,9 @@ impl ClodexTools {
         &self,
         Parameters(input): Parameters<TaskStopInput>,
         meta: RequestMetaObject,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let conversation = conversation_of(&meta);
+        let conversation = self.conversation(&meta, &ctx);
         let out = task_stop(&self.engine, &conversation, &input.task_id).await;
         self.respond(&conversation, out)
     }
@@ -291,8 +330,9 @@ impl ClodexTools {
         &self,
         Parameters(input): Parameters<SetAgentAliasInput>,
         meta: RequestMetaObject,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let conversation = conversation_of(&meta);
+        let conversation = self.conversation(&meta, &ctx);
         let alias = input.alias.trim().to_owned();
         let prefs = self.engine.prefs.clone();
         let agent = conversation.clone();
@@ -345,8 +385,10 @@ pub fn instructions(engine: &Engine) -> String {
          ({os}/{arch}, shell: {shell}), not in a sandbox or code-execution container. Use clodex tools whenever \
          the user asks about or wants to act on their own machine, files or projects; commands and edits have \
          real effects. clodex was started in {start}, which is the initial working directory for Bash and for \
-         relative paths. Each claude.ai conversation keeps its own working directory and read-before-edit state. \
-         A tool call must finish within 230 seconds (Bash waits at most 200), so run long builds, servers and watchers with \
+         relative paths. Each claude.ai conversation keeps its own working directory and read-before-edit state; \
+         Gemini sends no conversation id, so all Gemini chats share one. A tool call must finish within 230 seconds in \
+         claude.ai (Bash waits at most 200) and within about a minute in Gemini (Bash waits at most 50), so run long \
+         builds, servers and watchers with \
          run_in_background and check their output file with Read. The user may be watching \
          your calls live on the clodex Liveboard; SetAgentAlias optionally names your column there.",
         os = std::env::consts::OS,

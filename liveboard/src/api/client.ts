@@ -7,8 +7,14 @@ export interface ApiStatus {
   active_process_count: number
 }
 
+/** The chat app a conversation is in. */
+export type ChatApp = 'claude' | 'gemini'
+
+export const CHAT_APP_NAMES: Record<ChatApp, string> = { claude: 'claude.ai', gemini: 'Gemini' }
+
 export interface ApiAgent {
   id: string
+  app: ChatApp
   first_seen_at_ms: number
   last_seen_at_ms: number
   seen_in_current_runtime: boolean

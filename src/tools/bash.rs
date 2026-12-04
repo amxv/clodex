@@ -12,6 +12,7 @@ use super::text::{
     BASH_PREVIEW_CHARS, MAX_BASH_INLINE_CHARS, char_count, exit_one_is_benign, head_tail,
     read_head_tail, strip_ansi, take_chars,
 };
+use crate::client::ChatApp;
 use crate::events::Status;
 use crate::recorder::new_id;
 
@@ -25,6 +26,15 @@ pub const CLAUDE_AI_CALL_LIMIT_MS: u64 = 230_000;
 /// the reply reaches claude.ai at about 205-210 s, relay overhead included
 /// (a `sleep` command is stopped instead, which can take 5 s more).
 pub const MAX_TIMEOUT_MS: u64 = 200_000;
+/// Gemini abandons an MCP tool call after about a minute, and documents no
+/// limit: observed 2026-12-04 in real Gemini chats through the relay, a 55 s
+/// call passed and an 80 s call failed with "MCP request timed out."
+/// (DEADLINE_EXCEEDED). It does not close the request when it gives up, so
+/// the command would keep running unseen.
+pub const GEMINI_LONGEST_PASSED_MS: u64 = 55_000;
+/// So Gemini's foreground commands wait 50 s by default and at most, then
+/// move to the background with their task ID before Gemini gives up.
+pub const GEMINI_MAX_TIMEOUT_MS: u64 = 50_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolOutput {
@@ -48,17 +58,28 @@ impl ToolOutput {
 }
 
 pub struct BashRequest {
+    /// The chat app the call came from; it sets the timeout limits.
+    pub app: ChatApp,
     pub command: String,
     pub timeout_ms: Option<f64>,
     pub description: Option<String>,
     pub run_in_background: bool,
 }
 
-pub fn clamp_timeout(timeout_ms: Option<f64>) -> Duration {
+/// The default and the longest foreground wait for a chat app.
+pub fn timeout_limits(app: ChatApp) -> (u64, u64) {
+    match app {
+        ChatApp::Claude => (DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS),
+        ChatApp::Gemini => (GEMINI_MAX_TIMEOUT_MS, GEMINI_MAX_TIMEOUT_MS),
+    }
+}
+
+pub fn clamp_timeout(timeout_ms: Option<f64>, app: ChatApp) -> Duration {
+    let (default, max) = timeout_limits(app);
     let ms = timeout_ms
         .filter(|t| t.is_finite() && *t > 0.0)
-        .map_or(DEFAULT_TIMEOUT_MS, |t| t as u64);
-    Duration::from_millis(ms.clamp(1, MAX_TIMEOUT_MS))
+        .map_or(default, |t| t as u64);
+    Duration::from_millis(ms.clamp(1, max))
 }
 
 /// If the caller's future is dropped before the command ends, nobody can
@@ -159,7 +180,7 @@ pub async fn run_bash(engine: &Arc<Engine>, conversation: &str, req: BashRequest
         return ToolOutput::ok(text);
     }
 
-    let timeout = clamp_timeout(req.timeout_ms);
+    let timeout = clamp_timeout(req.timeout_ms, req.app);
     let mut guard = ForegroundGuard(Some(job.clone()));
     let end = match tokio::time::timeout(timeout, job.wait()).await {
         Ok(end) => end,
@@ -399,16 +420,27 @@ mod tests {
 
     #[test]
     fn timeout_is_capped_under_claude_ai_limit() {
-        assert_eq!(clamp_timeout(None).as_millis(), 120_000);
+        let claude = ChatApp::Claude;
+        assert_eq!(clamp_timeout(None, claude).as_millis(), 120_000);
         assert_eq!(
-            clamp_timeout(Some(1e9)).as_millis(),
+            clamp_timeout(Some(1e9), claude).as_millis(),
             u128::from(MAX_TIMEOUT_MS)
         );
-        assert_eq!(clamp_timeout(Some(5000.0)).as_millis(), 5000);
-        assert_eq!(clamp_timeout(Some(-3.0)).as_millis(), 120_000);
+        assert_eq!(clamp_timeout(Some(5000.0), claude).as_millis(), 5000);
+        assert_eq!(clamp_timeout(Some(-3.0), claude).as_millis(), 120_000);
         assert_eq!(MAX_TIMEOUT_MS, 200_000);
         // Room for the stop or move to the background, the relay round trip and claude.ai's overhead.
         const { assert!(CLAUDE_AI_CALL_LIMIT_MS - MAX_TIMEOUT_MS >= 25_000) };
+    }
+
+    #[test]
+    fn timeout_is_capped_under_geminis_limit() {
+        let gemini = ChatApp::Gemini;
+        assert_eq!(clamp_timeout(None, gemini).as_millis(), 50_000);
+        assert_eq!(clamp_timeout(Some(200_000.0), gemini).as_millis(), 50_000);
+        assert_eq!(clamp_timeout(Some(5000.0), gemini).as_millis(), 5000);
+        // Under the longest call seen to pass, with room for the reply to get back.
+        const { assert!(GEMINI_LONGEST_PASSED_MS - GEMINI_MAX_TIMEOUT_MS >= 5_000) };
     }
 
     #[test]

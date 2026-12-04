@@ -13,7 +13,7 @@ use clodex::setup::{self, SetupOptions};
 use clodex::update::cli as update_cli;
 use clodex::{autostart, lifecycle, menubar, pairing};
 
-/// Give claude.ai Claude Code style tools (Bash, Read, Edit) on this computer.
+/// Give claude.ai and Gemini Claude Code style tools (Bash, Read, Edit) on this computer.
 #[derive(Parser, Debug)]
 #[command(name = "clodex", version, about)]
 struct Cli {
@@ -38,7 +38,7 @@ enum Command {
         #[arg(long)]
         no_menu_bar: bool,
     },
-    /// Start clodex in the background; claude.ai can reach this computer until it stops.
+    /// Start clodex in the background; claude.ai and Gemini can reach this computer until it stops.
     Start {
         /// Initial working directory for Bash (default: the current directory).
         dir: Option<PathBuf>,
@@ -49,14 +49,14 @@ enum Command {
         #[arg(long)]
         foreground: bool,
     },
-    /// Stop clodex and every command it started. claude.ai stays connected but can't reach this computer.
+    /// Stop clodex and every command it started. Chat apps stay connected but can't reach this computer.
     Stop,
-    /// Print a one-time pairing code for connecting claude.ai to this computer.
+    /// Print a one-time pairing code for connecting claude.ai or Gemini to this computer.
     Pair {
         #[arg(long)]
         json: bool,
     },
-    /// Disconnect claude.ai: revoke every connection and token the relay issued.
+    /// Disconnect claude.ai and Gemini: revoke every connection and token the relay issued.
     Disconnect {
         /// Don't ask for confirmation.
         #[arg(long)]
