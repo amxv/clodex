@@ -2,6 +2,7 @@ tmp/
 .DS_Store
 target/
 .agents/gg/queue.md
+.agents/gg/lead-readme.md
 .intentionally-empty-file.o
 node_modules/
 dist/
