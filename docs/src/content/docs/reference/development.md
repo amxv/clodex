@@ -10,7 +10,7 @@ The repository holds the Rust runtime (`src/`), the relay Worker (`relay/`, plai
 The maintainer builds and checks on a [boatparty](https://boat.dev) Linux sandbox and in GitHub Actions, with the commands below. Without boatparty, run the same steps directly: `cd liveboard && bun install && bun run check`, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` from the repository root.
 
 ```bash
-boatparty run check       # Liveboard checks, cargo fmt --check, clippy -D warnings, cargo test
+boatparty run check       # relay tests, Liveboard checks, cargo fmt --check, clippy -D warnings, cargo test
 boatparty run mac         # the Apple Silicon binary, cross-compiled with cargo-zigbuild
 cd liveboard && bun run test:browser   # Liveboard browser tests (Playwright)
 apps/menubar/build.sh     # Clodex.app (Swift, on a Mac)
@@ -18,7 +18,7 @@ apps/menubar/build.sh     # Clodex.app (Swift, on a Mac)
 
 The Liveboard must be built (`cd liveboard && bun run build`) before Cargo; the commands above do it for you.
 
-CI (`.github/workflows/ci.yml`) runs clippy and the test suite natively on Linux, macOS and Windows (the MinGW toolchain the release ships), plus the Liveboard checks, the docs site and the menu bar app build.
+CI (`.github/workflows/ci.yml`) runs clippy and the test suite natively on Linux, macOS and Windows (the MinGW toolchain the release ships), plus the relay tests, the Liveboard checks, the docs site and the menu bar app build.
 
 ## Releases
 
@@ -38,7 +38,7 @@ To rehearse a release without publishing, run the workflow by hand (`gh workflow
 
 ## The relay Worker
 
-`relay/worker.js` is the entry Worker; it stays thin and hands state to the `Relay` Durable Object in `relay/relay.js`, which holds the device link and runs the OAuth endpoints in `relay/oauth.js`. Keep every route well under the Workers Free plan's 10 ms CPU per request: no bundled libraries, and MCP bodies pass through as bytes without being parsed. `RELAY_PROTOCOL` in `relay/relay.js` and `src/relay/mod.rs` must match (a unit test checks); bump it when the device link or device API changes incompatibly. `tests/relay.rs` runs the device link against a stand-in relay on loopback. To try a Worker change for real, run `clodex setup` with an isolated `CLODEX_HOME` and a test Cloudflare account, and delete the test Worker afterwards.
+`relay/worker.js` is the entry Worker; it stays thin and hands state to the `Relay` Durable Object in `relay/relay.js`, which holds the device link and runs the OAuth endpoints in `relay/oauth.js`. Keep every route well under the Workers Free plan's 10 ms CPU per request: no bundled libraries, and MCP bodies pass through as bytes without being parsed. `RELAY_PROTOCOL` in `relay/relay.js` and `src/relay/mod.rs` must match (a unit test checks); bump it when the device link or device API changes incompatibly. `tests/relay.rs` and `tests/cancel.rs` run the device link against a stand-in relay on loopback. `relay/test/` runs the relay modules themselves in workerd through Miniflare (`cd relay && bun install && bun run test`, also part of `boatparty run check` and CI), with the compatibility settings `src/setup/deploy.rs` deploys. To try a Worker change for real, run `clodex setup` with an isolated `CLODEX_HOME` and a test Cloudflare account, and delete the test Worker afterwards.
 
 ## Docs site
 

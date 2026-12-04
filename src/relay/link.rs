@@ -317,7 +317,7 @@ async fn serve(spec: &LinkSpec, socket: Socket, cancel: &CancellationToken) -> E
                         }
                         Ok(Inbound::Cancel { id }) => {
                             if let Some(task) = inflight.remove(&id) {
-                                tracing::info!("the relay gave up on a call; cancelling it");
+                                tracing::info!("claude.ai or the relay cancelled a call; stopping it");
                                 task.abort();
                             }
                         }
@@ -338,10 +338,14 @@ async fn serve(spec: &LinkSpec, socket: Socket, cancel: &CancellationToken) -> E
             }
         }
     };
-    // Replies can no longer be delivered. Dropping the calls moves a running
-    // foreground Bash command to the background, as when claude.ai gives up.
-    for task in inflight.into_values() {
-        task.abort();
+    // Replies can no longer be delivered, so the calls are abandoned: dropping
+    // them stops their commands, as when claude.ai cancels a call. When clodex
+    // itself is stopping, its shutdown stops every command and records it as
+    // killed instead.
+    if !matches!(ended, Ended::Cancelled) {
+        for task in inflight.into_values() {
+            task.abort();
+        }
     }
     ended
 }

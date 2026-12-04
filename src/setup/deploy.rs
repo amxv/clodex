@@ -14,6 +14,10 @@ use crate::relay::{MAIN_MODULE, SOURCES, build_id};
 /// Bump only with a matching new migration step for the `Relay` class.
 const MIGRATION_TAG: &str = "v1";
 const COMPATIBILITY_DATE: &str = "2026-09-01";
+/// `enable_request_signal`: the relay hears when claude.ai closes a request
+/// (which cancels the call) and tells clodex to stop the command. Dates from
+/// 2026-11-17 turn it on by default.
+const COMPATIBILITY_FLAGS: &[&str] = &["enable_request_signal"];
 /// Cloudflare's error code for "this account has no workers.dev subdomain yet".
 const NO_SUBDOMAIN: u64 = 10007;
 
@@ -102,6 +106,7 @@ pub fn metadata(target: &Target, migration: bool) -> Value {
     let mut metadata = json!({
         "main_module": MAIN_MODULE,
         "compatibility_date": COMPATIBILITY_DATE,
+        "compatibility_flags": COMPATIBILITY_FLAGS,
         "bindings": [
             {"name": "RELAY", "type": "durable_object_namespace", "class_name": "Relay"},
             {"name": "ORIGIN", "type": "plain_text", "text": target.origin},
@@ -192,6 +197,10 @@ mod tests {
         let first = metadata(&target, true);
         assert_eq!(first["main_module"], MAIN_MODULE);
         assert_eq!(first["migrations"]["new_tag"], MIGRATION_TAG);
+        assert_eq!(
+            first["compatibility_flags"],
+            serde_json::json!(["enable_request_signal"])
+        );
         let bindings = first["bindings"].as_array().unwrap();
         let secret = bindings
             .iter()

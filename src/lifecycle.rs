@@ -238,7 +238,7 @@ pub async fn stop(paths: &Paths) -> Result<()> {
         "clodex: the runtime did not stop in time; killing process {}",
         rt.pid
     );
-    crate::shell::kill_tree(rt.pid);
+    crate::process_tree::kill_pid_tree(rt.pid);
     RuntimeFile::remove(paths);
     Ok(())
 }

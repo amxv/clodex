@@ -61,14 +61,18 @@ pub fn clamp_timeout(timeout_ms: Option<f64>) -> Duration {
     Duration::from_millis(ms.clamp(1, MAX_TIMEOUT_MS))
 }
 
-/// If the caller's future is dropped (claude.ai gave up on the HTTP request),
-/// the command keeps running as a background task and still gets recorded.
+/// If the caller's future is dropped before the command ends, nobody can
+/// receive its result: claude.ai cancelled the call (the user stopped it, or
+/// it closed the request), the relay gave up on it, or the relay link dropped.
+/// The command and everything it started are then stopped and recorded as
+/// cancelled. Only the timeout path below hands a command to the background,
+/// because only then is Claude told its task ID.
 struct ForegroundGuard(Option<Arc<Job>>);
 
 impl Drop for ForegroundGuard {
     fn drop(&mut self) {
         if let Some(job) = self.0.take() {
-            let _ = job.move_to_background();
+            job.cancel();
         }
     }
 }

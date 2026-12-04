@@ -428,7 +428,7 @@ async fn wait_stopped(paths: &Paths, rt: &RuntimeFile) {
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    crate::shell::kill_tree(rt.pid);
+    crate::process_tree::kill_pid_tree(rt.pid);
     RuntimeFile::remove(paths);
     for _ in 0..50 {
         if lifecycle::lock_is_free(paths) {

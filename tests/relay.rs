@@ -1,6 +1,6 @@
 //! The device link against a stand-in relay on loopback: snapshot upload,
-//! tool calls as raw frames, reconnecting after a drop, cancellation, and
-//! refusing a relay that needs `clodex setup`.
+//! tool calls as raw frames, reconnecting after a drop, and refusing a relay
+//! that needs `clodex setup`. Cancelled calls are in `tests/cancel.rs`.
 
 mod common;
 
@@ -149,32 +149,6 @@ async fn calls_travel_over_the_link_and_the_snapshot_is_uploaded() {
     })
     .await
     .expect("stopping clodex closes the link");
-}
-
-#[tokio::test]
-async fn a_cancelled_call_moves_bash_to_the_background() {
-    let home = tempfile::tempdir().unwrap();
-    let relay = FakeRelay::start(SECRET).await;
-    let (runtime, _paths) = start(home.path(), &relay).await;
-    relay.wait_connected().await;
-
-    let id = [7u8; 8];
-    let mut headers = mcp_headers("tools/call");
-    headers.insert("mcp-name".into(), "Bash".into());
-    let body = tool_call_body("Bash", json!({"command": "true && sleep 20"}), "v1.cancel");
-    // Send the call without waiting for its reply, then cancel it.
-    relay.send_raw(clodex::relay::frame::encode_call(&id, &headers, &body));
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    relay.cancel(&id);
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while runtime.engine.tasks.running().is_empty() {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("the cancelled command keeps running as a background task");
-    runtime.shutdown.cancel();
-    runtime.wait().await.unwrap();
 }
 
 #[tokio::test]

@@ -46,5 +46,6 @@ fi
 
 [commands]
 liveboard = "cd liveboard && bun install --frozen-lockfile && bun run check"
-check = "cd liveboard && bun install --frozen-lockfile && bun run check && cd .. && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
+relay = "cd relay && bun install --frozen-lockfile && bun run test"
+check = "cd relay && bun install --frozen-lockfile && bun run test && cd ../liveboard && bun install --frozen-lockfile && bun run check && cd .. && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
 mac = "cd liveboard && bun install --frozen-lockfile && bun run build && cd .. && SDKROOT=$(scripts/macos-sdkroot.sh) cargo zigbuild --release --target aarch64-apple-darwin"

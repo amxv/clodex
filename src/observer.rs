@@ -336,7 +336,10 @@ pub async fn invocation_detail(
 ) -> ApiResult {
     let inv = load_seq(&state, seq).await?;
     let output = output_metadata_value(&state, &inv).await?;
-    let failed = matches!(inv.status, Status::Error | Status::Killed);
+    let failed = matches!(
+        inv.status,
+        Status::Error | Status::Killed | Status::Cancelled
+    );
     let target_agent = inv.extra["agent"].as_str().map(str::to_owned);
     Ok(Json(json!({
         "schema_version": OBSERVER_API_VERSION,

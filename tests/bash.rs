@@ -236,3 +236,56 @@ async fn a_background_command_nobody_waits_for_stops_counting_as_running() {
         "its end counts as activity"
     );
 }
+
+fn exists(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// TaskStop (and every other stop) reaches children that ignore SIGTERM and
+/// children that moved to a process group of their own.
+#[tokio::test]
+async fn stopping_reaches_children_that_ignore_sigterm_or_leave_the_group() {
+    let t = engine();
+    let mut request = req(
+        "sh -c 'trap \"\" TERM; echo $$ > stubborn.pid; while :; do sleep 1; done' & \
+         perl -e 'setpgrp(0, 0); open(F, \">escaped.pid\"); print F $$; close(F); exec \"sleep\", \"60\"' & \
+         wait",
+    );
+    request.run_in_background = true;
+    let out = run_bash(&t.engine, "c", request).await;
+    let id = out.text["Command running in background with ID: ".len()..]
+        .split('.')
+        .next()
+        .unwrap()
+        .to_owned();
+    let read = |name: &str| -> Option<i32> {
+        std::fs::read_to_string(t.path(name))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while (read("stubborn.pid").is_none() || read("escaped.pid").is_none())
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (stubborn, escaped) = (read("stubborn.pid").unwrap(), read("escaped.pid").unwrap());
+    assert!(exists(stubborn) && exists(escaped));
+    // SAFETY: getpgid only reads the target's process group.
+    assert_eq!(unsafe { libc::getpgid(escaped) }, escaped, "left the group");
+
+    let stopped = task_stop(&t.engine, "c", &id).await;
+    assert!(!stopped.is_error, "{stopped:?}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (exists(stubborn) || exists(escaped)) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!exists(stubborn), "a child that ignores SIGTERM survived");
+    assert!(
+        !exists(escaped),
+        "a child in its own process group survived"
+    );
+}

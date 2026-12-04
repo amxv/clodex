@@ -32,7 +32,8 @@ function commandOutcome(record: CommandRecord) {
   if (
     record.exit_code === 0 &&
     record.termination_reason !== 'killed' &&
-    record.termination_reason !== 'timeout'
+    record.termination_reason !== 'timeout' &&
+    record.termination_reason !== 'cancelled'
   ) {
     return {
       className: 'success',
@@ -45,7 +46,9 @@ function commandOutcome(record: CommandRecord) {
       ? 'Timed out'
       : record.termination_reason === 'killed'
         ? 'Killed'
-        : 'Failed'
+        : record.termination_reason === 'cancelled'
+          ? 'Cancelled'
+          : 'Failed'
   return {
     className: 'error',
     label: `${compact}${record.exit_code === null ? '' : ` with exit ${record.exit_code}`}`,

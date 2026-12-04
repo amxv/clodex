@@ -22,6 +22,7 @@ pub mod pairing;
 pub mod paths;
 pub mod prefs;
 pub mod presentation;
+pub mod process_tree;
 pub mod recorder;
 pub mod redact;
 pub mod relay;

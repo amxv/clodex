@@ -105,6 +105,7 @@ fn command(inv: &Invocation) -> Value {
                 Value::from("killed")
             }
         }
+        Status::Cancelled => Value::from("cancelled"),
         _ => Value::Null,
     };
     // A command that failed to start never ran; show it as exit 127.
@@ -399,6 +400,9 @@ mod tests {
             record(&killed, Diffs::Summary)["termination_reason"],
             "timeout"
         );
+        let cancelled = record(&inv("Bash", Status::Cancelled), Diffs::Summary);
+        assert_eq!(cancelled["termination_reason"], "cancelled");
+        assert_eq!(cancelled["status"], "completed");
         assert_eq!(
             record(&inv("Bash", Status::Interrupted), Diffs::Summary)["evidence"]["degraded"],
             true

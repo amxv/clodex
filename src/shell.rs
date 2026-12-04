@@ -169,7 +169,8 @@ pub fn shell_quote(text: &str) -> String {
 }
 
 /// Start the child in its own process group (Unix) or console process group
-/// (Windows) so the whole tree can be killed together.
+/// (Windows). On Unix that lets one signal reach the whole tree (see
+/// [`crate::process_tree`]); on Windows a Job Object does that.
 pub fn new_process_group(cmd: &mut Command) {
     #[cfg(unix)]
     {
@@ -180,41 +181,6 @@ pub fn new_process_group(cmd: &mut Command) {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
-    }
-}
-
-/// Kill a process and everything it started (best effort).
-pub fn kill_tree(pid: u32) {
-    #[cfg(unix)]
-    {
-        // SAFETY: kill(2) with a negative pid signals the process group we
-        // created with process_group(0); it touches no memory.
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
-    }
-    #[cfg(windows)]
-    {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
-/// Ask a process tree to stop (SIGTERM on Unix), used before `kill_tree`.
-pub fn terminate_tree(pid: u32) {
-    #[cfg(unix)]
-    {
-        // SAFETY: as in kill_tree.
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGTERM);
-        }
-    }
-    #[cfg(windows)]
-    {
-        kill_tree(pid);
     }
 }
 

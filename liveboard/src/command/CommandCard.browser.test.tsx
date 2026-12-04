@@ -367,6 +367,18 @@ describe('command card', () => {
     await vi.waitFor(() =>
       expect(container.querySelector('[aria-label="Timed out"]')).not.toBeNull(),
     )
+
+    const cancelled = command({
+      status: 'exited',
+      duration_ms: 49_000,
+      exit_code: 143,
+      termination_reason: 'cancelled',
+    })
+    stream.upsert(cancelled)
+    setRecord(cancelled)
+    await vi.waitFor(() =>
+      expect(container.querySelector('[aria-label="Cancelled with exit 143"]')).not.toBeNull(),
+    )
   })
 
   it('releases final collapsed output and lazily reloads only a bounded durable display tail on re-expansion', async () => {

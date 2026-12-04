@@ -14,7 +14,7 @@ When a new claude.ai chat makes its first tool call, clodex copies that chat's f
 
 Every claude.ai chat is an **Agent** with a 4-character ID derived from the chat's session key, and each Agent gets its own column:
 
-- **Bash** commands as cards with live output, duration, exit status and kill or timeout markers. Output is bounded and expandable.
+- **Bash** commands as cards with live output, duration, exit status and killed, timed-out or cancelled markers. Output is bounded and expandable.
 - **Edit** as file-change cards with syntax-highlighted unified diffs and added/removed counts. Open the file in your editor from the card (set the editor in Settings).
 - **Read** and **TaskStop** calls, the Agent's working directories and its running-process count.
 

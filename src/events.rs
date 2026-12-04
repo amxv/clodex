@@ -13,6 +13,9 @@ pub enum Status {
     Error,
     /// Stopped by TaskStop, a timeout, or clodex shutting down.
     Killed,
+    /// claude.ai cancelled or abandoned the call, so clodex stopped the
+    /// command and everything it started.
+    Cancelled,
     /// clodex stopped or crashed before the call finished.
     Interrupted,
 }
@@ -25,6 +28,7 @@ impl Status {
             Self::Ok => "ok",
             Self::Error => "error",
             Self::Killed => "killed",
+            Self::Cancelled => "cancelled",
             Self::Interrupted => "interrupted",
         }
     }
@@ -36,6 +40,7 @@ impl Status {
             "ok" => Self::Ok,
             "error" => Self::Error,
             "killed" => Self::Killed,
+            "cancelled" => Self::Cancelled,
             _ => Self::Interrupted,
         }
     }

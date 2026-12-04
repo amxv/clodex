@@ -140,7 +140,7 @@ fn conversation_of(meta: &RequestMetaObject) -> String {
 impl ClodexTools {
     #[tool(
         name = "Bash",
-        description = "Executes a bash command on the USER'S OWN COMPUTER (their real machine, reached through clodex), not in a sandbox or code-execution container. Commands have real, persistent effects on the user's files and system.\n\nUsage notes:\n- The working directory persists between commands in this conversation: a `cd` in a command that exits 0 carries over to the next command. Environment variables and shell state do not persist. It starts in the directory clodex was started from (see the server instructions).\n- Always quote file paths that contain spaces with double quotes. Prefer absolute paths.\n- The command must be non-interactive: stdin is closed, so anything that prompts fails. Use flags like --yes or -y.\n- timeout is in milliseconds: default 120000 (2 minutes), max 200000 (200 seconds), because claude.ai ends a tool call at 230 seconds. A command that is still running at its timeout is moved to the background instead of being stopped (unless it starts with `sleep`); the result gives its task ID and output file.\n- run_in_background: true starts the command as a background task and returns at once with its task ID and the path of the file its output is written to. Read that file with the Read tool to check progress; a line `[clodex] background command exited with code N` is appended when it ends. Stop it with TaskStop. Use this for dev servers, watchers and builds that may take longer than about 3 minutes.\n- stdout and stderr are combined. Output over 30000 characters is saved to a file and the result shows its path and a preview; read the rest with Read.\n- Prefer the Read and Edit tools over cat/head/tail and sed/awk for reading and changing files. Create new files or replace whole files with a quoted heredoc (cat > file <<'EOF'); Read an existing file before replacing it.\n- Chain dependent commands with &&; use ; when later commands should run even if earlier ones fail.",
+        description = "Executes a bash command on the USER'S OWN COMPUTER (their real machine, reached through clodex), not in a sandbox or code-execution container. Commands have real, persistent effects on the user's files and system.\n\nUsage notes:\n- The working directory persists between commands in this conversation: a `cd` in a command that exits 0 carries over to the next command. Environment variables and shell state do not persist. It starts in the directory clodex was started from (see the server instructions).\n- Always quote file paths that contain spaces with double quotes. Prefer absolute paths.\n- The command must be non-interactive: stdin is closed, so anything that prompts fails. Use flags like --yes or -y.\n- timeout is in milliseconds: default 120000 (2 minutes), max 200000 (200 seconds), because claude.ai ends a tool call at 230 seconds. A command that is still running at its timeout is moved to the background instead of being stopped (unless it starts with `sleep`); the result gives its task ID and output file. If the call is cancelled instead (the user stops it), the command and everything it started are stopped.\n- run_in_background: true starts the command as a background task and returns at once with its task ID and the path of the file its output is written to. Read that file with the Read tool to check progress; a line `[clodex] background command exited with code N` is appended when it ends. Stop it with TaskStop. Use this for dev servers, watchers and builds that may take longer than about 3 minutes.\n- stdout and stderr are combined. Output over 30000 characters is saved to a file and the result shows its path and a preview; read the rest with Read.\n- Prefer the Read and Edit tools over cat/head/tail and sed/awk for reading and changing files. Create new files or replace whole files with a quoted heredoc (cat > file <<'EOF'); Read an existing file before replacing it.\n- Chain dependent commands with &&; use ; when later commands should run even if earlier ones fail.",
         annotations(
             title = "Bash on your computer",
             read_only_hint = false,
@@ -167,12 +167,12 @@ impl ClodexTools {
             },
         );
         // rmcp runs this handler in its own task and only signals the token
-        // when the caller gives up (claude.ai disconnected, or the relay sent a
-        // cancel). Dropping `run` then moves a running foreground command to
-        // the background instead of leaving it waiting for a reply nobody reads.
+        // when the caller gives up (claude.ai closed the request, the relay
+        // sent a cancel, or the relay link dropped). Dropping `run` then stops
+        // a running foreground command and everything it started.
         let out = tokio::select! {
             out = run => out,
-            _ = cancelled.cancelled() => ToolOutput::error("The call was cancelled; a command still running continues in the background."),
+            _ = cancelled.cancelled() => ToolOutput::error(super::tasks::CANCELLED),
         };
         self.respond(&conversation, out)
     }

@@ -28,7 +28,12 @@ const MAX_SNAPSHOT_BYTES = 512 * 1024;
 const LINK_STALE_MS = 65 * 1000;
 /** Replies faster than this go back as plain JSON; slower ones as SSE with keepalives. */
 const DIRECT_REPLY_MS = 8 * 1000;
-const KEEPALIVE_MS = 15 * 1000;
+/**
+ * The relay only learns that claude.ai closed a request (which cancels the
+ * call) when it next writes to the response, so keepalives also bound how
+ * long a cancelled command keeps running.
+ */
+const KEEPALIVE_MS = 5 * 1000;
 // claude.ai abandons a tool call after 230 s (observed 2026-12-02: a 230 s call
 // failed with "timed out after 230s", a 215 s call passed). clodex caps
 // foreground Bash at 200 s, so it normally answers well before this; the relay
@@ -38,8 +43,10 @@ const MODERN_PROTOCOL = "2026-07-28";
 
 const OFF = "clodex is off on this computer, so this tool call did not run. Start clodex from the menu bar or run `clodex start`, then try again.";
 const UNREACHABLE = "clodex is not reachable right now (the computer may be asleep or offline), so this tool call did not run. Try again once the computer is awake and online.";
-const STOPPED = "clodex stopped before this tool call finished. The command may have been stopped part way; check `clodex history` on the computer.";
-const TIMED_OUT = "clodex did not answer within 215 seconds. The command may still be running on the computer; check the Liveboard or `clodex history`.";
+const STOPPED = "The link to clodex dropped or clodex stopped before this tool call finished, so the command was stopped part way. Check the Liveboard or `clodex history` on the computer.";
+const TIMED_OUT = "clodex did not answer within 215 seconds, so the relay cancelled the call and clodex stopped the command. Check the Liveboard or `clodex history` for its output.";
+/** Not shown to anyone: claude.ai closed the request, which MCP defines as cancelling it. */
+const CLIENT_GONE = "The call was cancelled.";
 
 const FORWARDED_HEADERS = ["accept", "content-type", "x-anthropic-client", "cf-ray"];
 
@@ -196,8 +203,14 @@ export class Relay {
     } catch {
       settle({ failure: OFF });
     }
+    // MCP (2026-07-28) defines closing the request as cancelling it. claude.ai
+    // does that when the user stops a call or gives up waiting, so tell clodex,
+    // which stops the command. `request.signal` needs `enable_request_signal`.
+    const gone = () => settle({ failure: CLIENT_GONE });
+    if (request.signal?.aborted) gone();
+    request.signal?.addEventListener("abort", gone, { once: true });
     reply.then(result => {
-      if (result.failure === TIMED_OUT) this.cancel(socket, id);
+      if (result.failure === TIMED_OUT || result.failure === CLIENT_GONE) this.cancel(socket, id);
     });
 
     const respond = result => result.failure
@@ -207,15 +220,18 @@ export class Relay {
     const wantsStream = (request.headers.get("accept") ?? "").includes("text/event-stream");
     return Promise.race([reply, quick]).then(early => {
       if (early || !wantsStream) return early ? respond(early) : reply.then(respond);
-      return this.stream(reply, respond);
+      return this.stream(reply, respond, gone);
     });
   }
 
-  /** Hold a slow call open as SSE with keepalive comments, then send the reply as one event. */
-  stream(reply, respond) {
+  /**
+   * Hold a slow call open as SSE with keepalive comments, then send the reply
+   * as one event. A keepalive that cannot be written means the client left.
+   */
+  stream(reply, respond, gone) {
     const { readable, writable } = new TransformStream();
     const writer = writable.getWriter();
-    const write = text => writer.write(typeof text === "string" ? encoder.encode(text) : text).catch(() => {});
+    const write = text => writer.write(typeof text === "string" ? encoder.encode(text) : text).catch(gone);
     write(": clodex is working\n\n");
     const pulse = setInterval(() => write(": clodex is still working\n\n"), KEEPALIVE_MS);
     reply.then(async result => {

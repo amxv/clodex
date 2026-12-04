@@ -13,8 +13,8 @@ use tokio::sync::watch;
 use crate::activity::Activity;
 use crate::duration::now_ms;
 use crate::events::Status;
+use crate::process_tree::ProcessTree;
 use crate::recorder::InvocationHandle;
-use crate::shell::{kill_tree, terminate_tree};
 
 /// Output files stop growing past this size; the pipe is still drained.
 pub const MAX_OUTPUT_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -32,6 +32,9 @@ pub enum Phase {
     Foreground,
     /// Nobody is waiting; clodex records the result when it exits.
     Background,
+    /// The call waiting for it was cancelled or abandoned (claude.ai closed
+    /// the request, or the relay link dropped), so clodex is stopping it.
+    Cancelled,
     Finished(JobEnd),
 }
 
@@ -42,7 +45,7 @@ pub struct Job {
     pub conversation: String,
     pub output_path: PathBuf,
     pub cwd_file: PathBuf,
-    pub pid: Option<u32>,
+    pub tree: ProcessTree,
     pub handle: InvocationHandle,
     phase: Mutex<Phase>,
     end_tx: watch::Sender<Option<JobEnd>>,
@@ -64,7 +67,37 @@ impl Job {
                 Ok(())
             }
             Phase::Background => Ok(()),
+            Phase::Cancelled => Err(JobEnd {
+                exit_code: None,
+                killed: true,
+            }),
             Phase::Finished(end) => Err(end),
+        }
+    }
+
+    /// The call waiting for this foreground command was cancelled or
+    /// abandoned: stop the command and everything it started, and record it
+    /// as cancelled when it ends. Does nothing to a background command (Claude
+    /// was told its task ID and can stop it) or a finished one.
+    pub fn cancel(self: &Arc<Self>) {
+        {
+            let mut phase = self.phase.lock().unwrap_or_else(|p| p.into_inner());
+            if *phase != Phase::Foreground {
+                return;
+            }
+            *phase = Phase::Cancelled;
+        }
+        tracing::info!(task = %self.id, "the call was cancelled; stopping its command");
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                let job = self.clone();
+                runtime.spawn(async move { job.stop().await });
+            }
+            // Dropped outside the runtime (it is shutting down): no grace period.
+            Err(_) => {
+                self.killed.store(true, std::sync::atomic::Ordering::SeqCst);
+                self.tree.kill();
+            }
         }
     }
 
@@ -87,30 +120,29 @@ impl Job {
         self.end_tx.borrow().is_none()
     }
 
-    /// Stop the command and everything it started: SIGTERM, then SIGKILL.
+    /// Stop the command and everything it started: SIGTERM, then after up to
+    /// 2 s SIGKILL for whatever is left, even if the shell itself already
+    /// exited (a child may ignore SIGTERM).
     pub async fn stop(&self) {
         self.killed.store(true, std::sync::atomic::Ordering::SeqCst);
-        let Some(pid) = self.pid else { return };
         if !self.is_running() {
             return;
         }
-        terminate_tree(pid);
-        if tokio::time::timeout(Duration::from_secs(2), self.wait())
-            .await
-            .is_err()
-        {
-            kill_tree(pid);
-            let _ = tokio::time::timeout(Duration::from_secs(5), self.wait()).await;
+        let tree = &self.tree;
+        tree.terminate();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while (self.is_running() || tree.alive()) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        tree.kill();
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.wait()).await;
     }
 
     /// Kill immediately (timeouts of `sleep` commands, shutdown).
     pub async fn kill(&self) {
         self.killed.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(pid) = self.pid
-            && self.is_running()
-        {
-            kill_tree(pid);
+        if self.is_running() {
+            self.tree.kill();
             let _ = tokio::time::timeout(Duration::from_secs(5), self.wait()).await;
         }
     }
@@ -225,6 +257,13 @@ pub async fn spawn_job(
     let script = shell.script(&spec.command, &spec.cwd_file);
     let mut cmd = shell.command(&script, &spec.cwd);
     let mut child = cmd.spawn()?;
+    let tree = match ProcessTree::attach(&child) {
+        Ok(tree) => tree,
+        Err(e) => {
+            let _ = child.start_kill();
+            return Err(e);
+        }
+    };
     let stdout = child.stdout.take();
     let (end_tx, _) = watch::channel(None);
     let job = Arc::new(Job {
@@ -234,7 +273,7 @@ pub async fn spawn_job(
         conversation: spec.conversation,
         output_path: spec.output_path,
         cwd_file: spec.cwd_file,
-        pid: child.id(),
+        tree,
         handle,
         phase: Mutex::new(if spec.background {
             Phase::Background
@@ -289,13 +328,21 @@ pub async fn spawn_job(
         let exit_code = status.ok().and_then(exit_code_of);
         let killed = waiter_job.killed.load(std::sync::atomic::Ordering::SeqCst);
         let end = JobEnd { exit_code, killed };
-        let was_background = {
+        let before = {
             let mut phase = waiter_job.phase.lock().unwrap_or_else(|p| p.into_inner());
-            let was = *phase == Phase::Background;
-            *phase = Phase::Finished(end);
-            was
+            std::mem::replace(&mut *phase, Phase::Finished(end))
         };
-        if was_background {
+        if before == Phase::Cancelled {
+            waiter_job
+                .handle
+                .finish(Status::Cancelled, Some(CANCELLED.to_owned()), |inv| {
+                    inv.exit_code = end.exit_code;
+                });
+            // Nobody will read these: the output is in history.
+            let _ = tokio::fs::remove_file(&waiter_job.output_path).await;
+            let _ = tokio::fs::remove_file(&waiter_job.cwd_file).await;
+        }
+        if before == Phase::Background {
             append_footer(&waiter_job, end).await;
             let status = if end.killed {
                 Status::Killed
@@ -321,6 +368,9 @@ pub async fn spawn_job(
     });
     Ok(job)
 }
+
+/// The recorded result of a command whose call was cancelled.
+pub const CANCELLED: &str = "Cancelled: claude.ai stopped waiting for this call (the user stopped it, or the connection closed), so clodex stopped the command and everything it started.";
 
 pub fn describe_end(end: JobEnd) -> String {
     if end.killed {
