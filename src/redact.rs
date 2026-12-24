@@ -24,6 +24,8 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
         r"\bcfut_[A-Za-z0-9_-]{20,}",
         r"\bAIza[0-9A-Za-z_-]{30,}",
+        // ReceiveFile upload links, if one is passed to another tool.
+        r"/upload/[A-Za-z0-9_-]{43}",
     ]
     .iter()
     .map(|p| Regex::new(p).expect("valid redaction pattern"))

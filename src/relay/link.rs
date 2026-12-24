@@ -12,6 +12,7 @@
 //!   relay serves while clodex is off.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
@@ -29,6 +30,7 @@ use super::{
 };
 use crate::mcp::McpServer;
 use crate::paths::Paths;
+use crate::tools::{Engine, receive};
 
 const PING_EVERY: Duration = Duration::from_secs(20);
 const DEAD_AFTER: Duration = Duration::from_secs(60);
@@ -70,6 +72,8 @@ pub struct LinkSpec {
     pub relay_url: String,
     pub paths: Paths,
     pub server: McpServer,
+    /// Collects the files that arrive for ReceiveFile.
+    pub engine: Arc<Engine>,
 }
 
 /// Why a connection attempt or session ended.
@@ -320,6 +324,14 @@ async fn serve(spec: &LinkSpec, socket: Socket, cancel: &CancellationToken) -> E
                                 tracing::info!("claude.ai or the relay cancelled a call; stopping it");
                                 task.abort();
                             }
+                        }
+                        Ok(Inbound::Upload { id }) => {
+                            // Runs apart from the link: the bytes come over
+                            // their own HTTPS request, so a dropped link does
+                            // not interrupt them.
+                            let transfer = receive::accept(spec.engine.clone(), id);
+                            let cancel = cancel.clone();
+                            tokio::spawn(async move { cancel.run_until_cancelled(transfer).await });
                         }
                         Err(e) => tracing::warn!(error = %e, "ignored a malformed frame from the relay"),
                     },

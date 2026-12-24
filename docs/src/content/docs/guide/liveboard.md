@@ -16,7 +16,7 @@ Every claude.ai chat is an **Agent** with a 4-character ID derived from the chat
 
 - **Bash** commands as cards with live output, duration, exit status and killed, timed-out or cancelled markers. Output is bounded and expandable.
 - **Edit** as file-change cards with syntax-highlighted unified diffs and added/removed counts. Open the file in your editor from the card (set the editor in Settings).
-- **Read** and **TaskStop** calls, the Agent's working directories and its running-process count.
+- **Read**, **ReceiveFile** (running until the file has arrived) and **TaskStop** calls, the Agent's working directories and its running-process count.
 
 The toolbar has the **All Agents** drawer, the number of visible columns (1 to 8), defaults for command output and diffs, theme (system, light or dark) and hiding of inactive Agents. Columns can be renamed, reordered and resized, and **Focus Agent** opens `/?agent=k7m2` to keep beside one chat. Tabs in the same browser share one event stream.
 

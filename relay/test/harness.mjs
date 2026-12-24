@@ -17,7 +17,8 @@ export const GEMINI_REDIRECT = "https://oauth-redirect.googleusercontent.com/r/u
 export const CALL = 1;
 export const REPLY = 2;
 export const CANCEL = 3;
-export const MODULES = ["worker.js", "relay.js", "oauth.js", "common.js"];
+export const UPLOAD = 4;
+export const MODULES = ["worker.js", "relay.js", "oauth.js", "upload.js", "common.js"];
 
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const b64url = bytes => Buffer.from(bytes).toString("base64url");
@@ -44,10 +45,10 @@ function freePort() {
 
 /**
  * Start the relay. `modulesDir` runs other copies of the modules (an older
- * release, for upgrade tests); `persist` keeps Durable Object storage in a
+ * release, for upgrade tests, whose list of files is `modules`); `persist` keeps Durable Object storage in a
  * directory so a later relay can open it.
  */
-export async function startRelay({ modulesDir = RELAY_DIR, persist, port } = {}) {
+export async function startRelay({ modulesDir = RELAY_DIR, modules = MODULES, persist, port } = {}) {
   port ??= await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const { date, flags } = deploySettings();
@@ -55,7 +56,7 @@ export async function startRelay({ modulesDir = RELAY_DIR, persist, port } = {})
     host: "127.0.0.1",
     port,
     modulesRoot: modulesDir,
-    modules: MODULES.map(name => ({ type: "ESModule", path: join(modulesDir, name) })),
+    modules: modules.map(name => ({ type: "ESModule", path: join(modulesDir, name) })),
     compatibilityDate: date,
     compatibilityFlags: flags,
     durableObjects: { RELAY: { className: "Relay", useSQLite: true } },
@@ -74,7 +75,7 @@ export async function connectDevice(relay) {
   socket.onmessage = event => {
     if (typeof event.data === "string") return;
     const bytes = new Uint8Array(event.data);
-    const frame = { at: Date.now(), kind: bytes[0], id: Buffer.from(bytes.subarray(1, 9)).toString("hex") };
+    const frame = { at: Date.now(), kind: bytes[0], id: Buffer.from(bytes.subarray(1, bytes[0] === UPLOAD ? 33 : 9)).toString("hex") };
     if (bytes[0] === CALL) {
       const headLength = new DataView(bytes.buffer, bytes.byteOffset).getUint32(9);
       frame.headers = JSON.parse(decoder.decode(bytes.subarray(13, 13 + headLength)));
@@ -100,10 +101,10 @@ export async function connectDevice(relay) {
       frame.set(body, 15 + head.length);
       socket.send(frame);
     },
-    /** The next call frame after `before` frames, waiting up to 2 s. */
-    async nextCall(before) {
+    /** The next call frame (or frame of another `kind`) after `before` frames, waiting up to 2 s. */
+    async nextCall(before, kind = CALL) {
       for (let i = 0; i < 100; i++) {
-        const call = frames.slice(before).find(f => f.kind === CALL);
+        const call = frames.slice(before).find(f => f.kind === kind);
         if (call) return call;
         await sleep(20);
       }

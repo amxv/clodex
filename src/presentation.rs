@@ -3,7 +3,7 @@
 //! - Bash -> `command` (live output, exit code, kill/timeout)
 //! - Edit -> `file_changes` (unified diff rows with line numbers)
 //! - TaskStop -> `kill`
-//! - Read and failed edits -> `generic`
+//! - Read, ReceiveFile and failed edits -> `generic`
 
 use serde_json::{Value, json};
 

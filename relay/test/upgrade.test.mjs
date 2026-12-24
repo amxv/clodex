@@ -8,11 +8,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  CLAUDE_CALLBACK, MODULES, RELAY_DIR, connectDevice, consent, mcp, pkce, http, returnTarget, signIn, startRelay, tokenRequest,
+  CLAUDE_CALLBACK, RELAY_DIR, connectDevice, consent, mcp, pkce, http, returnTarget, signIn, startRelay, tokenRequest,
 } from "./harness.mjs";
 
 /** The relay as 0.3.1 deployed it. */
 const OLD_RELEASE = "v0.3.1";
+const OLD_MODULES = ["worker.js", "relay.js", "oauth.js", "common.js"];
 
 let scratch;
 
@@ -34,7 +35,7 @@ beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), "clodex-relay-upgrade-"));
   const old = join(scratch, "old");
   mkdirSync(old);
-  for (const name of MODULES) writeFileSync(join(old, name), await oldModule(name));
+  for (const name of OLD_MODULES) writeFileSync(join(old, name), await oldModule(name));
 }, 30_000);
 
 afterAll(() => {
@@ -43,7 +44,7 @@ afterAll(() => {
 
 test("claude.ai connections made before the upgrade keep working after it", async () => {
   const persist = join(scratch, "state");
-  const before = await startRelay({ modulesDir: join(scratch, "old"), persist });
+  const before = await startRelay({ modulesDir: join(scratch, "old"), modules: OLD_MODULES, persist });
   const { port } = before;
   let session;
   let pending;

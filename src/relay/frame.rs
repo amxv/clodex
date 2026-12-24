@@ -5,6 +5,8 @@
 //! - call   (relay -> clodex): `1 | id[8] | u32 header_len | header JSON | body`
 //! - reply  (clodex -> relay): `2 | id[8] | u16 status | u32 header_len | header JSON | body`
 //! - cancel (relay -> clodex): `3 | id[8]`
+//! - upload (relay -> clodex): `4 | link id[32]`, a file is arriving for a
+//!   ReceiveFile link (its bytes travel over HTTPS, not this link)
 //!
 //! The call header JSON holds the forwarded request headers (`mcp-*`,
 //! `accept`, `content-type`, ...); the reply header JSON holds `content-type`.
@@ -16,6 +18,7 @@ use anyhow::{Result, bail};
 pub const CALL: u8 = 1;
 pub const REPLY: u8 = 2;
 pub const CANCEL: u8 = 3;
+pub const UPLOAD: u8 = 4;
 
 pub type CallId = [u8; 8];
 
@@ -28,6 +31,9 @@ pub enum Inbound {
     },
     Cancel {
         id: CallId,
+    },
+    Upload {
+        id: [u8; 32],
     },
 }
 
@@ -52,6 +58,9 @@ pub fn decode(bytes: &[u8]) -> Result<Inbound> {
             })
         }
         Some(&CANCEL) if bytes.len() == 9 => Ok(Inbound::Cancel { id: id_at(bytes) }),
+        Some(&UPLOAD) if bytes.len() == 33 => Ok(Inbound::Upload {
+            id: bytes[1..].try_into()?,
+        }),
         Some(kind) => bail!("unexpected frame type {kind} ({} bytes)", bytes.len()),
         None => bail!("empty frame"),
     }

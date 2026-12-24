@@ -1,5 +1,5 @@
-//! The tool engine: Claude Code style Bash, Read, Edit and TaskStop,
-//! with per-conversation state.
+//! The tool engine: Claude Code style Bash, Read, Edit and TaskStop, plus
+//! ReceiveFile, with per-conversation state.
 //!
 //! claude.ai's MCP traffic is stateless (no MCP session), but every tool call
 //! carries `_meta["com.anthropic/session"]`, a value that stays the same for
@@ -10,6 +10,7 @@
 
 pub mod bash;
 pub mod files;
+pub mod receive;
 pub mod service;
 pub mod tasks;
 pub mod text;
@@ -61,6 +62,8 @@ pub struct Engine {
     pub shell: Result<Shell, String>,
     pub tasks_dir: PathBuf,
     pub tasks: TaskRegistry,
+    /// ReceiveFile links waiting for their file.
+    pub uploads: receive::Uploads,
     /// Tool calls and commands in progress, for automatic updates.
     pub activity: Arc<Activity>,
     /// CLAUDE.md and skills for each conversation (`None`: send none).
@@ -88,6 +91,7 @@ impl Engine {
             shell,
             tasks_dir,
             tasks: TaskRegistry::new(activity.clone()),
+            uploads: receive::Uploads::default(),
             activity,
             context,
             on_first_call: std::sync::OnceLock::new(),
@@ -160,8 +164,10 @@ impl Engine {
         self.activity.snapshot(self.tasks.running_count())
     }
 
-    /// Stop every running command (used when clodex stops).
+    /// Stop every running command and drop waiting uploads (used when clodex
+    /// stops).
     pub async fn shutdown(&self) {
+        self.uploads.close();
         self.tasks.kill_all().await;
     }
 }

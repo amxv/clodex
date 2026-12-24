@@ -12,12 +12,14 @@
 //   connector.
 // - Tells clodex which chat app each MCP request came from (`x-clodex-client`),
 //   from the OAuth client its token was issued to, never from the request.
+// - Pipes one-time file uploads through to clodex (upload.js).
 
 import { decoder, encoder, hex, jsonResponse, sha256, sameSecret, unauthorized } from "./common.js";
 import {
   PAIRING_TTL_MS, SCHEMA, accessApp, authorizePage, authorizeSubmit, liveGrants, migrate, newPairingCode,
   register, revoke, revokeEverything, token,
 } from "./oauth.js";
+import { Uploads } from "./upload.js";
 
 /** Bumped when the device link or the device API changes incompatibly. */
 export const RELAY_PROTOCOL = 1;
@@ -61,6 +63,7 @@ export class Relay {
     this.sql.exec(SCHEMA);
     migrate(this.sql);
     this.pending = new Map();
+    this.uploads = new Uploads(this.sql, () => this.liveSocket());
     // Answered by the runtime without waking this object (no CPU, no duration).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
@@ -83,6 +86,7 @@ export class Relay {
         return revoke(this.sql, request);
     }
     if (path.startsWith("/device/")) return this.device(request, path);
+    if (path.startsWith("/upload/")) return this.uploads.receive(request, path.slice("/upload/".length));
     return new Response("Not found", { status: 404 });
   }
 
@@ -118,6 +122,9 @@ export class Relay {
         connections: liveGrants(this.sql),
         snapshot_version: snapshot?.clodex_version ?? null,
       });
+    }
+    if (path === "/device/upload" || path.startsWith("/device/upload/")) {
+      return this.uploads.device(request, path.slice("/device/upload/".length));
     }
     if (request.method !== "POST") return new Response(null, { status: 405 });
     if (path === "/device/pair") {

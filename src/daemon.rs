@@ -192,14 +192,18 @@ pub async fn start_runtime(paths: Paths, config: Config, options: ServeOptions) 
         );
     }
     let link_rx = match options.relay_url {
-        Some(relay_url) => crate::relay::link::supervise(
-            LinkSpec {
-                relay_url,
-                paths: paths.clone(),
-                server: mcp.clone(),
-            },
-            shutdown.child_token(),
-        ),
+        Some(relay_url) => {
+            engine.uploads.connect(relay_url.clone(), paths.clone());
+            crate::relay::link::supervise(
+                LinkSpec {
+                    relay_url,
+                    paths: paths.clone(),
+                    server: mcp.clone(),
+                    engine: engine.clone(),
+                },
+                shutdown.child_token(),
+            )
+        }
         None => {
             watch::channel(LinkStatus::new(
                 LinkState::Stopped,

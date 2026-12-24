@@ -92,7 +92,17 @@ async fn calls_travel_over_the_link_and_the_snapshot_is_uploaded() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["Bash", "Edit", "Read", "SetAgentAlias", "TaskStop"]);
+    assert_eq!(
+        names,
+        [
+            "Bash",
+            "Edit",
+            "Read",
+            "ReceiveFile",
+            "SetAgentAlias",
+            "TaskStop"
+        ]
+    );
     assert_eq!(snapshot["modern"]["tools/list"]["resultType"], "complete");
     assert!(snapshot["legacy"]["initialize"]["protocolVersion"].is_string());
     assert!(snapshot["legacy"]["tools/list"]["tools"].is_array());

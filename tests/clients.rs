@@ -96,6 +96,7 @@ async fn gemini_handshake_and_tools_work_statelessly() {
     };
     assert_eq!(hints("Bash"), (false, true, true));
     assert_eq!(hints("Edit"), (false, true, false));
+    assert_eq!(hints("ReceiveFile"), (false, true, false));
     assert_eq!(hints("Read"), (true, false, false));
     assert_eq!(hints("TaskStop"), (false, true, false));
     assert_eq!(hints("SetAgentAlias"), (false, false, false));
