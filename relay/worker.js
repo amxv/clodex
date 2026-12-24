@@ -14,6 +14,8 @@ import { unauthorized } from "./common.js";
 export { Relay };
 
 const STATE_PATHS = new Set(["/mcp", "/register", "/authorize", "/token", "/revoke"]);
+/** A one-time upload link: 32 random bytes, base64url (see upload.js). */
+const UPLOAD_PATH = /^\/upload\/[A-Za-z0-9_-]{43}$/;
 
 function json(value) {
   return new Response(JSON.stringify(value), {
@@ -65,6 +67,10 @@ export default {
       return unauthorized(env.ORIGIN);
     }
     if (STATE_PATHS.has(path) || path.startsWith("/device/")) {
+      return env.RELAY.getByName("owner").fetch(request);
+    }
+    if (UPLOAD_PATH.test(path)) {
+      if (request.method !== "PUT" && request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "PUT, POST" } });
       return env.RELAY.getByName("owner").fetch(request);
     }
     if (path === "/" && request.method === "GET") {

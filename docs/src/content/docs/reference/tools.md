@@ -1,6 +1,6 @@
 ---
 title: "Tools"
-description: "The exact contract of clodex's Bash, Read, Edit, TaskStop and SetAgentAlias tools."
+description: "The exact contract of clodex's Bash, Read, Edit, ReceiveFile, TaskStop and SetAgentAlias tools."
 order: 1
 category: Reference
 summary: "Names, parameters and results follow Claude Code, adjusted for claude.ai's and Gemini's limits."
@@ -12,14 +12,32 @@ The tool names, parameters and messages follow Claude Code. Differences come fro
 | `Bash` | `command`, `timeout?` (ms), `description?`, `run_in_background?` | Runs in your shell: `$SHELL` if it is bash or zsh, otherwise bash; Git Bash on Windows. stdout and stderr are combined. In claude.ai the default timeout is 120 s, capped at 200 s so the reply arrives well inside its limit; in Gemini both are 50 s. A command still running at its timeout moves to the background (unless it starts with `sleep`), as in Claude Code. If the call is cancelled instead (you stop it in claude.ai, or the link to clodex drops), clodex stops the command and everything it started. Output up to 30,000 characters comes back inline. Longer successful output is saved to a file, and the result gives its path and a 2 KB preview. Failed commands get a head-and-tail excerpt and `Exit code N`. Exit 1 from `grep`, `rg`, `find`, `diff`, `test` and `git diff` is not a failure. A `cd` in a command that exits 0 carries over to the next command in the same conversation. Environment variables don't persist. |
 | `Read` | `file_path`, `offset?`, `limit?` | `cat -n` numbering, 2,000 lines by default, lines cut at 2,000 characters. Returns PNG, JPEG, GIF and WebP as images (in Gemini, a short note instead; see below). Refuses directories and binary files with Claude Code's messages. A whole-file read over about 25,000 tokens returns the first page as a `PARTIAL view`, which doesn't count as having read the file. Files over 256 KB need `offset` and `limit`. |
 | `Edit` | `file_path`, `old_string`, `new_string`, `replace_all?` | Exact string replacement. Fails with Claude Code's errors if the file wasn't read in this conversation, the string isn't found, the string matches more than once without `replace_all`, or the two strings are identical. If the file changed on disk since it was read, the edit still applies when `old_string` matches exactly and uniquely, and the result says to re-read it. An empty `old_string` creates a new file. Handles CRLF files. |
-
-There is no `Write` tool: Claude creates or replaces whole files with `Bash` (for example a quoted heredoc), and changes existing files with `Edit`.
+| `ReceiveFile` | `file_path`, `size`, `sha256`, `overwrite?` | Copies a file of up to 100 MB from Claude's own sandbox to your computer (see [below](#files-from-claudes-sandbox)). Returns a one-time upload link that Claude sends the file to with `curl`. Fails if the file exists, unless `overwrite` is true. |
 | `TaskStop` | `task_id` | Stops a background command and every process it started (see below). |
 | `SetAgentAlias` | `alias` | Optional. Labels this chat's Liveboard column (2-7 words; empty clears it). It changes nothing else and adds no timeline entry. |
+
+There is no `Write` tool: Claude creates or replaces whole files with `Bash` (for example a quoted heredoc), and changes existing files with `Edit`.
 
 **Context from your computer.** Like Claude Code, clodex gives Claude your instructions and skills. On a chat's first tool call, the result also carries your global `CLAUDE.md` and the name, description and path of each skill in your skills folder, both from `$CLAUDE_CONFIG_DIR` (default `~/.claude`; set the variable in the environment clodex starts from). The first time a chat works in a folder (its working directory after a successful call), it is told if the folder has a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`, and given the project's skills in `.claude/skills`. Claude reads a skill's `SKILL.md` with `Read` when it uses it. Each piece is sent once per chat, also across restarts.
 
 Background commands write to `~/.local/state/clodex/tasks/<id>.output`. Claude reads that file with `Read`, as it reads background output in Claude Code. When the command ends, clodex appends `[clodex] background command exited with code N` to the file and adds a `<task-notification>` to the conversation's next tool result.
+
+## Files from Claude's sandbox
+
+When claude.ai makes a file with its own code execution (a PDF, an image, a zip), that file is in Anthropic's sandbox, not on your computer. `ReceiveFile` brings it over byte for byte:
+
+1. Claude calls `ReceiveFile` with the destination path and the file's size and SHA-256, and gets back a link on your relay, `https://clodex-xxxx.<you>.workers.dev/upload/<token>`.
+2. Claude runs `curl -T <file> <link>` in its sandbox. The relay passes the bytes straight on to clodex while they arrive and stores nothing.
+3. clodex writes a temporary file next to the destination, checks size and SHA-256, and moves it into place. `curl` prints the outcome.
+
+- **Your Claude settings have to allow it.** The sandbox must be allowed to connect to your relay's address. On Free, Pro and Max that is **Settings > Capabilities > Allow network egress**; on Team and Enterprise an owner decides, and the default (package managers only on Team, off on Enterprise) does not include `workers.dev`. See Anthropic's [network access settings](https://support.claude.com/en/articles/12111783-create-and-edit-files-with-claude). If the sandbox can't connect, Claude can still give you the file in the chat to download.
+- **100 MB per file.** Cloudflare [limits request bodies](https://developers.cloudflare.com/workers/platform/limits/) to 100 MB on its Free plan. Claude can split a larger file and join the parts with `Bash`.
+- **A link** lasts 10 minutes, saves one file, and works for that file only. A failed upload can be retried on the same link.
+- **Free plan use.** One file takes four requests of the 100,000 a day.
+- The relay must be from a clodex version with `ReceiveFile`. With an older one the tool asks you to run `clodex setup` once.
+- `ReceiveFile` is for chat apps whose sandbox can reach the internet. It has not been tried with Gemini.
+
+## How calls behave
 
 **Cancelled calls.** MCP treats closing a tool call's request as cancelling it. claude.ai does that when you stop a call, and the relay then tells clodex, which stops the command. The relay notices within about 5 seconds for a call that has run longer than 8 seconds, and at the 8-second mark for a shorter one. A call is also cancelled when the link between clodex and its relay drops, because its reply can no longer arrive. The command shows as **Cancelled** on the Liveboard and as `cancelled` in `clodex history`. Only a command that reaches its timeout keeps running in the background, because only then is Claude told its task ID.
 

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::paths::{Paths, write_private_file};
@@ -61,9 +61,12 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("worker.js", include_str!("../../relay/worker.js")),
     ("relay.js", include_str!("../../relay/relay.js")),
     ("oauth.js", include_str!("../../relay/oauth.js")),
+    ("upload.js", include_str!("../../relay/upload.js")),
     ("common.js", include_str!("../../relay/common.js")),
 ];
 pub const MAIN_MODULE: &str = "worker.js";
+
+const USER_AGENT: &str = concat!("clodex/", env!("CARGO_PKG_VERSION"));
 
 /// Identifies the embedded Worker source; the relay reports the build it runs.
 pub fn build_id() -> String {
@@ -136,7 +139,7 @@ impl DeviceApi {
         Ok(Self {
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(20))
-                .user_agent(concat!("clodex/", env!("CARGO_PKG_VERSION")))
+                .user_agent(USER_AGENT)
                 .build()?,
             base: relay_url.trim_end_matches('/').to_owned(),
             secret,
@@ -202,6 +205,67 @@ impl DeviceApi {
                 .post(format!("{}/device/snapshot", self.base))
                 .json(snapshot),
             "the tool list",
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Where the sandbox sends the file of the link with this token.
+    pub fn upload_url(&self, token: &str) -> String {
+        format!("{}/upload/{token}", self.base)
+    }
+
+    /// Register a ReceiveFile link: the relay accepts one file of `size`
+    /// bytes from whoever holds the token that hashes to `id`.
+    pub async fn register_upload(&self, id: &str, size: u64, ttl: Duration) -> Result<()> {
+        let status = self
+            .http
+            .post(format!("{}/device/upload", self.base))
+            .bearer_auth(&self.secret)
+            .json(&json!({ "id": id, "size": size, "ttl_ms": ttl.as_millis() as u64 }))
+            .send()
+            .await
+            .with_context(|| format!("reach the relay at {}", self.base))?
+            .status();
+        match status {
+            _ if status.is_success() => Ok(()),
+            reqwest::StatusCode::NOT_FOUND => bail!(
+                "the user's relay was deployed by an older clodex version, which cannot receive files. Ask the user to run `clodex setup` once to update it."
+            ),
+            reqwest::StatusCode::UNAUTHORIZED => bail!(
+                "the relay did not accept this computer's secret. Ask the user to run `clodex setup` again."
+            ),
+            _ => bail!("the relay refused it (HTTP {status})"),
+        }
+    }
+
+    /// Collect the file that is arriving for a link. The transfer may take as
+    /// long as it needs, but not stall for a minute.
+    pub async fn open_upload(&self, id: &str) -> Result<reqwest::Response> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(60))
+            .user_agent(USER_AGENT)
+            .build()?;
+        let response = http
+            .get(format!("{}/device/upload/{id}", self.base))
+            .bearer_auth(&self.secret)
+            .send()
+            .await
+            .context("reach the relay")?;
+        if !response.status().is_success() {
+            bail!("the relay answered HTTP {}", response.status());
+        }
+        Ok(response)
+    }
+
+    /// Tell the relay, and through it the sender, how an upload ended.
+    pub async fn finish_upload(&self, id: &str, status: u16, message: &str) -> Result<()> {
+        self.send(
+            self.http
+                .post(format!("{}/device/upload/{id}", self.base))
+                .json(&json!({ "status": status, "message": message })),
+            "an upload's outcome",
         )
         .await?;
         Ok(())

@@ -1,6 +1,7 @@
 //! The MCP surface: tool names, parameters and descriptions follow Claude
 //! Code's Bash, Read, Edit and TaskStop, adjusted for claude.ai (calls
 //! end at 230 s and results are limited to about 150,000 characters).
+//! ReceiveFile has no Claude Code counterpart: there, files are already local.
 
 use std::sync::Arc;
 
@@ -18,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 use super::Engine;
 use super::bash::{BashRequest, ToolOutput, run_bash, task_stop};
 use super::files::{EditRequest, ReadOutput, ReadRequest, edit, read};
+use super::receive::{ReceiveRequest, receive_file};
 use super::text::cap_result;
 use crate::client::{CLIENT_HEADER, ChatApp};
 
@@ -55,6 +57,19 @@ pub struct EditInput {
     /// Replace all occurrences of old_string (default false)
     #[serde(default)]
     pub replace_all: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReceiveFileInput {
+    /// The absolute path on the user's computer to save the file to, including its name. Missing folders are created.
+    pub file_path: String,
+    /// The file's exact size in bytes (`stat -c %s FILE` or `wc -c < FILE`); at most 100000000
+    pub size: u64,
+    /// The file's SHA-256 as 64 hexadecimal characters (`sha256sum FILE`)
+    pub sha256: String,
+    /// Replace a file that already exists at file_path (default false: fail instead)
+    #[serde(default)]
+    pub overwrite: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -295,6 +310,38 @@ impl ClodexTools {
     }
 
     #[tool(
+        name = "ReceiveFile",
+        description = "Copies a file from YOUR SANDBOX (code-execution container) to the USER'S OWN COMPUTER, byte for byte. Use it for anything you made or have in the sandbox that belongs on the user's machine: PDFs, images, archives, spreadsheets, or text too long to write out in a Bash heredoc. It needs a sandbox where you can run curl with network access.\n\nHow it works:\n1. In the sandbox, get the file's size and SHA-256 (`stat -c %s FILE; sha256sum FILE`).\n2. Call this tool with them and the destination path. It returns a one-time upload URL; nothing is saved yet.\n3. In the sandbox, run the curl command from the result. curl prints whether the file was saved.\n\n- The file only appears at file_path once it is complete and its SHA-256 matches.\n- At most 100 MB (100000000 bytes) per file. Send larger files in parts and join them with Bash.\n- The link is valid for 10 minutes and for this one file. Don't show it to the user or put it anywhere else.\n- Files that are already online (a URL, a git repository) are simpler to download on the user's computer with Bash.",
+        annotations(
+            title = "Save a file from Claude's sandbox to your computer",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn receive_file(
+        &self,
+        Parameters(input): Parameters<ReceiveFileInput>,
+        meta: RequestMetaObject,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let conversation = self.conversation(&meta, &ctx);
+        let out = receive_file(
+            &self.engine,
+            &conversation,
+            ReceiveRequest {
+                file_path: input.file_path,
+                size: input.size,
+                sha256: input.sha256,
+                overwrite: input.overwrite.unwrap_or(false),
+            },
+        )
+        .await;
+        self.respond(&conversation, out)
+    }
+
+    #[tool(
         name = "TaskStop",
         description = "Stops a running background task (a Bash command started with run_in_background, or one moved to the background at its timeout) by its task ID, along with every process it started, on the user's own computer.",
         annotations(
@@ -384,7 +431,7 @@ pub fn instructions(engine: &Engine) -> String {
         "clodex runs Claude Code style tools (Bash, Read, Edit, TaskStop) on the user's OWN computer \
          ({os}/{arch}, shell: {shell}), not in a sandbox or code-execution container. Use clodex tools whenever \
          the user asks about or wants to act on their own machine, files or projects; commands and edits have \
-         real effects. clodex was started in {start}, which is the initial working directory for Bash and for \
+         real effects. To copy a file from your sandbox to the user's computer, use ReceiveFile. clodex was started in {start}, which is the initial working directory for Bash and for \
          relative paths. Each claude.ai conversation keeps its own working directory and read-before-edit state; \
          Gemini sends no conversation id, so all Gemini chats share one. A tool call must finish within 230 seconds in \
          claude.ai (Bash waits at most 200) and within about a minute in Gemini (Bash waits at most 50), so run long \

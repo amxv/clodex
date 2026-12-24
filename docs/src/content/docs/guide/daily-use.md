@@ -28,7 +28,7 @@ claude.ai and Gemini stay connected while clodex is stopped: the connector still
 
 ## In claude.ai
 
-Turn the clodex connector on for a chat (**+ > Connectors**) and ask Claude to work on your machine. Each chat is its own **Agent** with its own working directory and read-before-edit state, and several chats can work at once. Turning off claude.ai's own code execution in those chats keeps Claude from mixing up its sandbox and your computer.
+Turn the clodex connector on for a chat (**+ > Connectors**) and ask Claude to work on your machine. Each chat is its own **Agent** with its own working directory and read-before-edit state, and several chats can work at once. Turning off claude.ai's own code execution in those chats keeps Claude from mixing up its sandbox and your computer. Leave it on if you want Claude to make files there and save them to your computer: ask it to, and it uses [`ReceiveFile`](/docs/reference/tools#files-from-claudes-sandbox).
 
 ## In Gemini
 
