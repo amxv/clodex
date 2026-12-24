@@ -7,7 +7,7 @@ category: Reference
 
 ## Unreleased
 
-- New tool `ReceiveFile`: Claude can save a file from its own sandbox (a PDF, an image, a zip, up to 100 MB) straight to your computer. It uploads the file to a one-time link on your relay, and clodex saves it once its size and SHA-256 match. claude.ai must allow its sandbox to connect to your relay (**Settings > Capabilities > Allow network egress**). See Tools, "Files from Claude's sandbox".
+- New tool `ReceiveFile`: Claude can save a file from its own sandbox (a PDF, an image, a zip, up to 100 MB) straight to your computer. It uploads the file to a one-time link on your relay, and clodex saves it once its size and SHA-256 match. claude.ai has to allow its sandbox to connect to your relay: add the relay's host as an additional allowed domain under **Settings > Capabilities**. See Tools, "Files from Claude's sandbox".
 - **Run `clodex setup` once after updating** to redeploy your relay with upload links. Everything else keeps working on the old relay until you do.
 
 ## 0.4.0

@@ -259,7 +259,7 @@ async fn offer(
         "Nothing is saved yet. Send the file from the sandbox that holds it, within {} minutes:\n\n\
          curl -sS --fail-with-body -T '<path of the file in your sandbox>' '{url}'\n\n\
          curl prints whether clodex saved the file to {}. The link accepts only this file ({} bytes, matching the SHA-256 you gave) and works until the file is saved, so a failed upload can be retried.\n\
-         If your sandbox is not allowed to connect to {host}, don't look for a way around that: tell the user that claude.ai's network settings for code execution (Settings > Capabilities) have to allow {host}, or give them the file in the chat to download.",
+         If your sandbox is not allowed to connect to {host}, don't look for a way around that. Tell the user which host to allow and where: in claude.ai under Settings > Capabilities, with network egress on and {host} as an additional allowed domain (an owner does this on Team and Enterprise); in Claude Code on the web in the cloud environment's network access. It applies to new chats. Meanwhile you can give them the file in the chat to download.",
         LINK_TTL.as_secs() / 60,
         target.display(),
         req.size,
