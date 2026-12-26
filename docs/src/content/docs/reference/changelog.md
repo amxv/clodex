@@ -5,6 +5,11 @@ order: 5
 category: Reference
 ---
 
+## 0.5.2
+
+- Nothing looks or works differently. The Mac menu bar app is now built with a newer compiler (Swift 6.4.4), with stricter checks that background work can only change the menu safely.
+- Linux and Windows are unchanged, and there is no need to run `clodex setup` again.
+
 ## 0.5.1
 
 - On a Mac, Clodex.app now lives in `~/Applications` with the `clodex` command inside it, and `~/.local/bin/clodex` is a link to it. An existing install moves by itself: right after an update that restarts clodex, or, if clodex was stopped, the next time you start it or its menu bar app looks for updates. Your relay, connector, settings, history, start folder and login choices stay as they are.
