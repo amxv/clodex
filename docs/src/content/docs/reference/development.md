@@ -11,10 +11,12 @@ The maintainer builds and checks on a [boatparty](https://boat.dev) Linux sandbo
 
 ```bash
 boatparty run check       # relay tests, Liveboard checks, cargo fmt --check, clippy -D warnings, cargo test
-boatparty run mac         # the Apple Silicon binary, cross-compiled with cargo-zigbuild
+boatparty run mac dist/clodex   # the Apple silicon CLI, cross-compiled with cargo-zigbuild
 cd liveboard && bun run test:browser   # Liveboard browser tests (Playwright)
-apps/menubar/build.sh "$PWD/target/menubar/Clodex.app" CLI   # Clodex.app around a Mac clodex binary (Swift, on a Mac)
+apps/menubar/build.sh "$PWD/target/menubar/Clodex.app" CLI   # Clodex.app around a Mac clodex binary, on a Mac
 ```
+
+The menu bar app is built in Swift 6 mode with Swift 6.4.4 (Xcode 27.3), on a Mac and in GitHub Actions.
 
 The Liveboard must be built (`cd liveboard && bun run build`) before Cargo; the commands above do it for you.
 
@@ -36,12 +38,12 @@ To rehearse a release without publishing, run the workflow by hand (`gh workflow
 
 ### The Mac archive
 
-`.github/workflows/release-macos.yml` waits for that release, runs the tests on a Mac and then `scripts/release-mac.sh`, which builds the tagged CLI and `Clodex.app` for Apple silicon, signs both, tries the installer in a throwaway home, and adds `clodex-aarch64-apple-darwin.tar.gz` to the release and its `SHA256SUMS`. Until then, installers and updaters on a Mac keep the version they have. If no Mac runner has started about 10 minutes after the release appeared, publish from the maintainer's Mac. Rust is never compiled there:
+`.github/workflows/release-macos.yml` waits for that release. A Linux job cross-compiles the tagged CLI for Apple silicon, so Rust never needs a Mac. A Mac job passes it to `scripts/release-mac.sh`, which builds `Clodex.app`, signs both, tries the installer in a throwaway home, and adds `clodex-aarch64-apple-darwin.tar.gz` to the release and its `SHA256SUMS`. Until then, installers and updaters on a Mac keep the version they have. If no Mac runner has started about 10 minutes after the release appeared, publish from the maintainer's Mac, with the CLI from the same run:
 
 ```bash
-boatparty run mac
-boatparty fetch target/aarch64-apple-darwin/release/clodex /tmp/clodex
-scripts/release-mac.sh X.Y.Z --cli /tmp/clodex
+run="$(gh run list --workflow release-macos.yml --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run download "$run" --name macos-cli --dir /tmp/clodex-cli
+scripts/release-mac.sh X.Y.Z --cli /tmp/clodex-cli/clodex
 ```
 
 Every Mac release is signed with the certificate in `apps/menubar/signing/release.pem`, which `scripts/install.sh` and `src/layout.rs` pin. Its key is the `MACOS_SIGNING_KEY_BASE64` Actions secret and the Keychain item `amxv/clodex release signing key`. Never replace either, or the bundle identifiers: users would lose their macOS permissions, and installed copies would refuse the update.

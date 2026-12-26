@@ -23,7 +23,7 @@ jobs:
           - name: Linux
             os: ubuntu-24.04
           - name: macOS
-            os: macos-15
+            os: xcode-27
           - name: Windows
             os: windows-2025
             # The release ships the MinGW (x86_64-pc-windows-gnu) build.
@@ -33,6 +33,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The runner's default is Xcode 27.1.
+      - name: Select Xcode 27.3
+        if: runner.os == 'macOS'
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer" >>"$GITHUB_ENV"
+          DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer swift --version
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -72,10 +78,14 @@ jobs:
 
   menubar:
     name: macOS menu bar app
-    runs-on: macos-15
+    # The runner's default is Xcode 27.1.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: swift --version
       # Any arm64 program stands in for the CLI: this checks the app's own build.
-      - run: swiftc -target arm64-apple-macos13.0 apps/menubar/Tests/stand-in-cli.swift -o "$RUNNER_TEMP/clodex"
+      - run: swiftc -swift-version 6 -target arm64-apple-macos13.0 apps/menubar/Tests/stand-in-cli.swift -o "$RUNNER_TEMP/clodex"
       - run: apps/menubar/build.sh "$RUNNER_TEMP/Clodex.app" "$RUNNER_TEMP/clodex"
       - run: codesign --verify --deep --strict "$RUNNER_TEMP/Clodex.app"

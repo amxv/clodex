@@ -141,7 +141,7 @@ struct Clodex {
 
     /// Run in the background, then call back on the main thread.
     func runAsync(_ arguments: [String], loginEnvironment: Bool = false,
-                  completion: @escaping (CommandResult) -> Void) {
+                  completion: @escaping @MainActor (CommandResult) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             var environment: [String: String]?
             if loginEnvironment {

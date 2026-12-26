@@ -10,28 +10,7 @@ name = "clodex"
 presets = ["rust"]
 
 [run.env]
-PATH = "/usr/local/zig:$HOME/.bun/bin:$PATH"
-
-# Rust is never built on the developer's Mac. For local use, `boatparty run mac`
-# cross-compiles the Apple Silicon binary here with cargo-zigbuild and it is
-# fetched back. Release archives are built natively in GitHub Actions instead
-# (.github/workflows/release.yml).
-[[ensure]]
-name = "macos-cross"
-after = "rust-toolchain"
-requires = ["Cargo.toml"]
-key_files = ["boatparty.toml"]
-timeout_seconds = 1200
-run = '''
-set -e
-rustup target add aarch64-apple-darwin
-command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild --version 0.24.1
-if ! [ -x /usr/local/zig/zig ]; then
-  tmp=$(mktemp -d)
-  curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C "$tmp"
-  sudo rm -rf /usr/local/zig && sudo mv "$tmp/zig-linux-x86_64-0.13.0" /usr/local/zig
-fi
-'''
+PATH = "$HOME/.bun/bin:$PATH"
 
 # The Liveboard (SolidJS) is built with bun and embedded into the binary.
 [[ensure]]
@@ -48,4 +27,6 @@ fi
 liveboard = "cd liveboard && bun install --frozen-lockfile && bun run check"
 relay = "cd relay && bun install --frozen-lockfile && bun run test"
 check = "cd relay && bun install --frozen-lockfile && bun run test && cd ../liveboard && bun install --frozen-lockfile && bun run check && cd .. && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
-mac = "cd liveboard && bun install --frozen-lockfile && bun run build && cd .. && SDKROOT=$(scripts/macos-sdkroot.sh) cargo zigbuild --release --target aarch64-apple-darwin"
+# Rust is never built on the developer's Mac: `boatparty run mac dist/clodex` cross-compiles the Apple
+# silicon CLI here, with the script that release-macos.yml uses for releases.
+mac = "apps/menubar/build-cli.sh"

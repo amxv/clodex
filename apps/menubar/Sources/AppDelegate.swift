@@ -3,6 +3,7 @@ import Foundation
 
 /// The clodex menu bar: start/stop (optionally with a TTL), the Liveboard,
 /// and login settings. Every action runs the `clodex` CLI.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let clodex: Clodex
     private let menu = NSMenu()
@@ -128,9 +129,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshStatusAsync()
         if let prefs = preferences, prefs.launch_tunnel_at_login, let folder = validStartFolder {
             // Opt-in: start clodex when the menu bar app launches at login.
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                guard let self, !self.clodex.status().running else { return }
-                DispatchQueue.main.async { self.beginStart(folder: folder, ttl: nil, showFailure: false) }
+            DispatchQueue.global(qos: .utility).async { [weak self, clodex] in
+                guard !clodex.status().running else { return }
+                DispatchQueue.main.async { self?.beginStart(folder: folder, ttl: nil, showFailure: false) }
             }
         }
         schedulePolling(every: Self.idlePollInterval)
@@ -138,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // clodex schedules its own. `--background` returns at once and only
         // starts a detached update when one is due (at most daily).
         let timer = Timer(timeInterval: 15 * 60, repeats: true) { [weak self] _ in
-            self?.runBackgroundUpdate()
+            MainActor.assumeIsolated { self?.runBackgroundUpdate() }   // on the main run loop
         }
         RunLoop.main.add(timer, forMode: .common)
         updateTimer = timer
@@ -175,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func schedulePolling(every interval: TimeInterval) {
         pollTimer?.invalidate()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            self?.refreshStatusAsync()
+            MainActor.assumeIsolated { self?.refreshStatusAsync() }
         }
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
@@ -566,21 +567,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Give a menu item an SF Symbol icon that stays visible on every macOS.
     ///
-    /// macOS 27 hides menu item symbol images by default unless the item sets
-    /// `NSMenuItem.preferredImageVisibility` to `.visible`. That property is
-    /// macOS 27 SDK API, so it is set through the Objective-C runtime here; on
-    /// earlier macOS versions the property does not exist and icons show anyway.
+    /// macOS 27 hides menu item symbol images by default; earlier versions
+    /// always show them.
     private func setSymbol(_ name: String, on item: NSMenuItem, description: String? = nil) {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: description ?? item.title)
         image?.isTemplate = true
         item.image = image
-        if item.responds(to: NSSelectorFromString("setPreferredImageVisibility:")) {
-            item.setValue(Self.imageVisibilityVisible, forKey: "preferredImageVisibility")
-        }
+        if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
     }
-
-    /// `NSMenuItem.ImageVisibility.visible` (`automatic` is 0, `hidden` is 2).
-    private static let imageVisibilityVisible = 1
 
     private func displayPath(_ path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
