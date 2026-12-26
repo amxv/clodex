@@ -120,7 +120,7 @@ enum Command {
         #[arg(long, hide = true, requires = "worker")]
         runtime: Option<String>,
     },
-    /// Open the macOS menu bar app (Clodex.app, installed next to clodex).
+    /// Open the macOS menu bar app (Clodex.app).
     Menu,
     /// Show where clodex keeps its files.
     Paths,
@@ -230,7 +230,15 @@ async fn run(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Command::Menu => menubar::open(),
+        Command::Menu => {
+            if lifecycle::running(&paths).await?.is_none() {
+                // Opening the app below also reopens a running one.
+                if let Some(moved) = clodex::layout::adopt_or_warn() {
+                    moved.reopen_menubar();
+                }
+            }
+            menubar::open()
+        }
         Command::RelayCompat => {
             println!(
                 "{}",

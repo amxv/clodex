@@ -25,26 +25,9 @@ final class SingleInstanceLock {
     }
 }
 
-/// The `clodex` CLI: next to Clodex.app (how install.sh lays them out), else
-/// the usual install locations.
+/// The `clodex` CLI inside this app.
 func locateClodex() -> URL {
-    var candidates: [URL] = []
-    let bundle = Bundle.main.bundleURL.standardizedFileURL.resolvingSymlinksInPath()
-    if bundle.pathExtension == "app" {
-        candidates.append(bundle.deletingLastPathComponent().appendingPathComponent("clodex"))
-    } else {
-        let executable = URL(fileURLWithPath: CommandLine.arguments[0])
-            .standardizedFileURL.resolvingSymlinksInPath()
-        candidates.append(executable.deletingLastPathComponent().appendingPathComponent("clodex"))
-    }
-    let home = FileManager.default.homeDirectoryForCurrentUser
-    candidates.append(home.appendingPathComponent(".local/bin/clodex"))
-    candidates.append(URL(fileURLWithPath: "/usr/local/bin/clodex"))
-    candidates.append(URL(fileURLWithPath: "/opt/homebrew/bin/clodex"))
-    for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-        return candidate
-    }
-    return candidates[0]
+    Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/clodex")
 }
 
 private func loginShellPath() -> String {

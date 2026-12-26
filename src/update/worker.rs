@@ -34,7 +34,7 @@ pub enum Mode {
 #[derive(Debug, Clone)]
 pub struct Options {
     pub mode: Mode,
-    /// Where `clodex` (and `Clodex.app`) are installed.
+    /// The directory of the installed `clodex` binary (inside `Clodex.app` on macOS).
     pub install_dir: PathBuf,
     /// How long a running clodex must have been idle (automatic mode).
     pub idle_window: Duration,
@@ -201,6 +201,11 @@ pub async fn run(paths: &Paths, options: &Options, log: &mut Log) -> Result<Outc
     let manual = *mode == Mode::Manual;
     let dir = &options.install_dir;
     install::clean_leftovers(dir);
+    if let Some(app) = crate::layout::bundle_of(&dir.join(binary_name()))
+        && let Some(parent) = app.parent()
+    {
+        install::clean_leftovers(parent);
+    }
     let current = current_version();
 
     if let Mode::Auto { runtime } = mode {
@@ -351,17 +356,14 @@ pub async fn run(paths: &Paths, options: &Options, log: &mut Log) -> Result<Outc
     let installed = install::install(&staged, dir);
     let exe = dir.join(binary_name());
     let restart = plan.as_ref().map(|plan| restart(&exe, plan, log));
-    let warning = match installed {
-        Ok(warning) => warning,
-        Err(e) => {
-            return Err(failed(
-                paths,
-                log,
-                Some(&latest),
-                format!("could not install v{latest}, kept v{current}: {e:#}"),
-            ));
-        }
-    };
+    if let Err(e) = installed {
+        return Err(failed(
+            paths,
+            log,
+            Some(&latest),
+            format!("could not install v{latest}, kept v{current}: {e:#}"),
+        ));
+    }
     let _ = std::fs::remove_dir_all(paths.update_dir());
     UpdateState::update(paths, |s| s.relay_notice = after_notice.clone())?;
     if let Some(Err(e)) = restart {
@@ -372,10 +374,7 @@ pub async fn run(paths: &Paths, options: &Options, log: &mut Log) -> Result<Outc
             format!("installed v{latest}, but could not start clodex again: {e:#}"),
         ));
     }
-    let mut message = format!("updated clodex from v{current} to v{latest}");
-    if let Some(warning) = warning {
-        message.push_str(&format!(" ({warning})"));
-    }
+    let message = format!("updated clodex from v{current} to v{latest}");
     log.say(&message);
     record(paths, OutcomeKind::Installed, &latest, &message);
     if let Some(notice) = after_notice {

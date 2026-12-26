@@ -6,7 +6,7 @@ category: Guide
 summary: "The native Swift menu bar app: start with an optional time limit, stop, Liveboard, pairing codes, start folder, login items and updates."
 ---
 
-On macOS the installer puts **Clodex.app** next to the `clodex` binary, and `clodex setup` opens it and adds it to your login items. The menu bar item (**C**) launches at login while clodex itself stays off. `clodex menu` opens it at any time.
+On macOS the installer puts **Clodex.app** in `~/Applications`, with the `clodex` CLI inside it, and links `~/.local/bin/clodex` to that CLI. `clodex setup` opens the app and adds it to your login items. The menu bar item (**C**) launches at login while clodex itself stays off. `clodex menu` opens it at any time.
 
 The menu shows whether clodex is running, whether its relay link is connected, time left and background tasks, and offers:
 

@@ -1,8 +1,8 @@
-//! Putting a checked release in place, the way the install scripts do: the
-//! `clodex` binary, and on macOS `Clodex.app` next to it (reopened if it was
-//! running).
+//! Putting a checked release in place, the way the install scripts do: on
+//! macOS `Clodex.app` with the CLI inside it (reopened if it was running; see
+//! `layout`), elsewhere the `clodex` binary.
 //!
-//! The binary is swapped by rename, never overwritten in place: on macOS and
+//! Files are swapped by rename, never overwritten in place: on macOS and
 //! Linux a new file is renamed over the old one (running processes keep the
 //! old file); on Windows, where a running .exe cannot be replaced, the old
 //! one is first renamed aside (Windows allows that) and removed on a later run.
@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 
 use super::binary_name;
 use super::release::Staged;
+use crate::layout;
 
 /// The directory the running `clodex` was installed in.
 pub fn install_dir() -> Result<PathBuf> {
@@ -35,7 +36,7 @@ pub fn current_exe() -> Result<PathBuf> {
     })
 }
 
-fn unique() -> String {
+pub(crate) fn unique() -> String {
     format!("{}-{}", std::process::id(), crate::duration::now_ms())
 }
 
@@ -67,18 +68,25 @@ pub fn clean_leftovers(dir: &Path) {
     }
 }
 
-/// Install `staged` into `dir`. The binary is the part that matters: if it
-/// cannot be replaced, nothing changes. A menu bar app that cannot be
-/// replaced is reported in the returned warning.
-pub fn install(staged: &Staged, dir: &Path) -> Result<Option<String>> {
-    replace_binary(&staged.binary, &dir.join(binary_name()))?;
-    let mut warning = None;
-    if let Some(app) = &staged.app
-        && let Err(e) = replace_app(app, &dir.join("Clodex.app"))
-    {
-        warning = Some(format!("the menu bar app was not updated: {e:#}"));
+/// Install `staged` over the `clodex` in `dir`. If it cannot be replaced,
+/// nothing changes. A release with `Clodex.app` replaces the whole app, and
+/// moves an install that still has a standalone CLI.
+pub fn install(staged: &Staged, dir: &Path) -> Result<()> {
+    let exe = dir.join(binary_name());
+    let Some(source) = &staged.app else {
+        if layout::bundle_of(&exe).is_some() {
+            bail!("the release archive has no Clodex.app");
+        }
+        return replace_binary(&staged.binary, &exe);
+    };
+    layout::verify(source)?;
+    match layout::bundle_of(&exe) {
+        Some(app) => replace_app(source, &app),
+        None => {
+            layout::install_app(source, &exe)?.reopen_menubar();
+            Ok(())
+        }
     }
-    Ok(warning)
 }
 
 fn replace_binary(source: &Path, dest: &Path) -> Result<()> {
@@ -124,10 +132,23 @@ fn swap_into_place(fresh: &Path, dest: &Path) -> Result<()> {
 }
 
 fn replace_app(source: &Path, dest: &Path) -> Result<()> {
+    let running = menubar_pids(dest);
+    if let Some(aside) = swap_app(source, dest)? {
+        let _ = std::fs::remove_dir_all(&aside);
+    }
+    relaunch_menubar(&running, dest);
+    Ok(())
+}
+
+/// Put a copy of the app at `source` at `dest`. Returns where the app that was
+/// there is now, for the caller to put back or remove.
+pub(crate) fn swap_app(source: &Path, dest: &Path) -> Result<Option<PathBuf>> {
     let dir = dest.parent().context("install path has no parent")?;
     let fresh = dir.join(format!(".Clodex.app-new-{}", unique()));
-    copy_dir(source, &fresh)?;
-    let running = menubar_pids(dest);
+    if let Err(e) = copy_dir(source, &fresh) {
+        let _ = std::fs::remove_dir_all(&fresh);
+        return Err(e);
+    }
     let aside = dir.join(format!(".Clodex.app-old-{}", unique()));
     let had_old = dest.exists();
     if had_old {
@@ -140,11 +161,7 @@ fn replace_app(source: &Path, dest: &Path) -> Result<()> {
         let _ = std::fs::remove_dir_all(&fresh);
         return Err(e).context("put the new Clodex.app in place");
     }
-    let _ = std::fs::remove_dir_all(&aside);
-    if !running.is_empty() {
-        relaunch_menubar(&running, dest);
-    }
-    Ok(())
+    Ok(had_old.then_some(aside))
 }
 
 /// Copy a directory tree (an app bundle) with `cp -R`, as install.sh does.
@@ -163,7 +180,7 @@ fn copy_dir(source: &Path, dest: &Path) -> Result<()> {
 
 /// The menu bar processes running from this exact app bundle (never another
 /// install's).
-fn menubar_pids(app: &Path) -> Vec<i32> {
+pub(crate) fn menubar_pids(app: &Path) -> Vec<i32> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }
@@ -181,20 +198,19 @@ fn menubar_pids(app: &Path) -> Vec<i32> {
         .collect()
 }
 
+/// Quit the menu bar processes `pids` and open `app` instead, if there are any.
 #[cfg(unix)]
-fn relaunch_menubar(pids: &[i32], app: &Path) {
+pub(crate) fn relaunch_menubar(pids: &[i32], app: &Path) {
+    if pids.is_empty() {
+        return;
+    }
     for pid in pids {
         // SAFETY: kill(2) with a pid pgrep just reported.
         unsafe {
             libc::kill(*pid, libc::SIGTERM);
         }
     }
-    for _ in 0..50 {
-        if menubar_pids(app).is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    layout::wait_for_exit(pids);
     // -n: a fresh instance from the new bundle, not the old process.
     let _ = std::process::Command::new("/usr/bin/open")
         .arg("-n")
@@ -203,7 +219,7 @@ fn relaunch_menubar(pids: &[i32], app: &Path) {
 }
 
 #[cfg(not(unix))]
-fn relaunch_menubar(_pids: &[i32], _app: &Path) {}
+pub(crate) fn relaunch_menubar(_pids: &[i32], _app: &Path) {}
 
 #[cfg(test)]
 mod tests {
@@ -227,8 +243,7 @@ mod tests {
         let bin = tempfile::tempdir().unwrap();
         let dest = bin.path().join(binary_name());
         std::fs::write(&dest, "old").unwrap();
-        let warning = install(&staged(src.path(), "new"), bin.path()).unwrap();
-        assert!(warning.is_none());
+        install(&staged(src.path(), "new"), bin.path()).unwrap();
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");
         #[cfg(unix)]
         {
@@ -267,16 +282,30 @@ mod tests {
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("Info.plist"), "old").unwrap();
         std::fs::write(old.join("stale"), "x").unwrap();
-        let mut s = staged(src.path(), "new");
-        s.app = Some(app);
         if cfg!(windows) {
             return; // no app bundles (or cp) on Windows
         }
-        assert!(install(&s, bin.path()).unwrap().is_none());
+        replace_app(&app, &bin.path().join("Clodex.app")).unwrap();
         assert_eq!(
             std::fs::read_to_string(old.join("Info.plist")).unwrap(),
             "new"
         );
         assert!(!old.join("stale").exists());
+        assert_eq!(std::fs::read_dir(bin.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_app_without_the_release_signature_changes_nothing() {
+        let src = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let dest = bin.path().join(binary_name());
+        std::fs::write(&dest, "old").unwrap();
+        let mut s = staged(src.path(), "new");
+        let app = src.path().join("Clodex.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        s.app = Some(app);
+        assert!(install(&s, bin.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(bin.path()).unwrap().count(), 1);
     }
 }

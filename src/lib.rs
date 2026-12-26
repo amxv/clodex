@@ -14,6 +14,7 @@ pub mod editor;
 pub mod events;
 pub mod history;
 pub mod history_cli;
+pub mod layout;
 pub mod lifecycle;
 pub mod liveboard;
 pub mod mcp;

@@ -1,18 +1,15 @@
-//! The macOS menu bar app (`Clodex.app`, built from `apps/menubar`). It is
-//! installed next to the `clodex` binary and drives it.
+//! The macOS menu bar app (`Clodex.app`, built from `apps/menubar`). It
+//! contains the `clodex` binary and drives it (see `layout`).
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
-/// `Clodex.app` next to the running `clodex` binary.
+/// The `Clodex.app` of the running `clodex` binary.
 pub fn app_path() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("locate the clodex binary")?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-    let dir = exe
-        .parent()
-        .context("clodex binary has no parent directory")?;
-    Ok(dir.join("Clodex.app"))
+    crate::layout::app_for(&exe).context("clodex binary has no parent directory")
 }
 
 pub fn open() -> Result<()> {
@@ -39,7 +36,7 @@ pub fn open() -> Result<()> {
 }
 
 /// Register the menu bar app as a login item and open it. Returns false when
-/// the app is not installed next to clodex (e.g. a bare binary).
+/// the app is not installed (e.g. a bare binary).
 pub fn enable() -> Result<bool> {
     let app = app_path()?;
     if !app.is_dir() {

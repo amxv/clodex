@@ -87,6 +87,27 @@ pub async fn start(
     if !dir.is_dir() {
         bail!("{} is not a directory", dir.display());
     }
+    // Nothing runs, so this is the moment to finish a move to ~/Applications.
+    let moved = crate::layout::adopt_or_warn();
+    let exe = match &moved {
+        Some(moved) => moved.cli(),
+        None => std::env::current_exe().context("locate the clodex binary")?,
+    };
+    let result = launch(paths, config, &exe, &dir, ttl).await;
+    if let Some(moved) = moved {
+        moved.reopen_menubar();
+    }
+    result
+}
+
+/// Start the runtime from `exe` and wait until it is connected.
+async fn launch(
+    paths: &Paths,
+    config: &Config,
+    exe: &Path,
+    dir: &Path,
+    ttl: Option<Duration>,
+) -> Result<()> {
     let secret = crate::relay::require_secret(paths)?;
     if let Some(warning) = crate::relay::link::preflight(&config.relay_url, secret).await? {
         eprintln!("clodex: {warning}");
@@ -94,13 +115,12 @@ pub async fn start(
     paths.ensure()?;
     RuntimeFile::remove(paths);
 
-    let exe = std::env::current_exe().context("locate the clodex binary")?;
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(paths.daemon_log())?;
     let mut cmd = std::process::Command::new(exe);
-    cmd.arg("serve").arg("--start-dir").arg(&dir);
+    cmd.arg("serve").arg("--start-dir").arg(dir);
     if let Some(ttl) = ttl {
         cmd.arg("--ttl-secs").arg(ttl.as_secs().to_string());
     }

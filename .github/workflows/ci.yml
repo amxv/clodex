@@ -22,9 +22,8 @@ jobs:
         include:
           - name: Linux
             os: ubuntu-24.04
-          # Use the Intel pool for CI. Release builds and tests cover Apple Silicon.
           - name: macOS
-            os: macos-15-intel
+            os: macos-15
           - name: Windows
             os: windows-2025
             # The release ships the MinGW (x86_64-pc-windows-gnu) build.
@@ -73,8 +72,10 @@ jobs:
 
   menubar:
     name: macOS menu bar app
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: apps/menubar/build.sh "$RUNNER_TEMP/Clodex.app" arm64
-      - run: codesign --verify --strict "$RUNNER_TEMP/Clodex.app"
+      # Any arm64 program stands in for the CLI: this checks the app's own build.
+      - run: swiftc -target arm64-apple-macos13.0 apps/menubar/Tests/stand-in-cli.swift -o "$RUNNER_TEMP/clodex"
+      - run: apps/menubar/build.sh "$RUNNER_TEMP/Clodex.app" "$RUNNER_TEMP/clodex"
+      - run: codesign --verify --deep --strict "$RUNNER_TEMP/Clodex.app"

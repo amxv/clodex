@@ -39,8 +39,8 @@ pub fn copy_focused_link(agent: &str, port: u16) {
 }
 
 fn menubar_helper() -> Option<PathBuf> {
-    let dir = crate::update::install::install_dir().ok()?;
-    Some(dir.join("Clodex.app/Contents/MacOS/clodex-menubar")).filter(|p| p.is_file())
+    let app = crate::menubar::app_path().ok()?;
+    Some(app.join("Contents/MacOS/clodex-menubar")).filter(|p| p.is_file())
 }
 
 fn copy(agent: &str, url: &str) -> Result<()> {

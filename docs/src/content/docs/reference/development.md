@@ -13,7 +13,7 @@ The maintainer builds and checks on a [boatparty](https://boat.dev) Linux sandbo
 boatparty run check       # relay tests, Liveboard checks, cargo fmt --check, clippy -D warnings, cargo test
 boatparty run mac         # the Apple Silicon binary, cross-compiled with cargo-zigbuild
 cd liveboard && bun run test:browser   # Liveboard browser tests (Playwright)
-apps/menubar/build.sh     # Clodex.app (Swift, on a Mac)
+apps/menubar/build.sh "$PWD/target/menubar/Clodex.app" CLI   # Clodex.app around a Mac clodex binary (Swift, on a Mac)
 ```
 
 The Liveboard must be built (`cd liveboard && bun run build`) before Cargo; the commands above do it for you.
@@ -22,19 +22,33 @@ CI (`.github/workflows/ci.yml`) runs clippy and the test suite natively on Linux
 
 ## Releases
 
-Pushing a `v*` tag that matches the `Cargo.toml` version runs `.github/workflows/release.yml`. Every target builds and runs its test suite on native GitHub runners, all in parallel:
+Pushing a `v*` tag that matches the `Cargo.toml` version runs `.github/workflows/release.yml`. Linux and Windows build and run the test suite on native GitHub runners, all in parallel:
 
 | Archive | Release build | Tests |
 | --- | --- | --- |
-| `clodex-aarch64-apple-darwin.tar.gz` | `macos-15` (Apple Silicon) | `macos-15` |
-| `clodex-x86_64-apple-darwin.tar.gz` | `macos-15` (Apple toolchain, x86_64 target) | `macos-15-intel` |
 | `clodex-x86_64-unknown-linux-musl.tar.gz` | `ubuntu-24.04`, static with `musl-gcc` | `ubuntu-24.04` |
 | `clodex-aarch64-unknown-linux-musl.tar.gz` | `ubuntu-24.04-arm`, static with `musl-gcc` | `ubuntu-24.04-arm` |
 | `clodex-x86_64-pc-windows-gnu.zip` | `windows-2025`, MinGW toolchain | `windows-2025` |
 
-After `cargo build --release`, `scripts/package.sh <target>` runs the binary, packs it with the README, and on macOS builds and ad-hoc signs `Clodex.app` for the same architecture and adds it to the archive. Once every build and test job passes, a final job checks that all five archives are present and writes `SHA256SUMS`, and only a tag push publishes the GitHub Release. The install scripts at `/install.sh` and `/install.ps1` download from the latest release.
+After `cargo build --release`, `scripts/package.sh <target>` runs the binary and packs it with the README. Once every build and test job passes, a final job checks that all three archives are present and writes `SHA256SUMS`, and only a tag push publishes the GitHub Release. The install scripts at `/install.sh` and `/install.ps1` download from the latest release.
 
 To rehearse a release without publishing, run the workflow by hand (`gh workflow run release.yml --ref <branch>`). It builds, tests and packages every target and uploads the archives and `SHA256SUMS` as the `dist` artifact, and skips the publish job.
+
+### The Mac archive
+
+`.github/workflows/release-macos.yml` waits for that release, runs the tests on a Mac and then `scripts/release-mac.sh`, which builds the tagged CLI and `Clodex.app` for Apple silicon, signs both, tries the installer in a throwaway home, and adds `clodex-aarch64-apple-darwin.tar.gz` to the release and its `SHA256SUMS`. Until then, installers and updaters on a Mac keep the version they have. If no Mac runner has started about 10 minutes after the release appeared, publish from the maintainer's Mac. Rust is never compiled there:
+
+```bash
+boatparty run mac
+boatparty fetch target/aarch64-apple-darwin/release/clodex /tmp/clodex
+scripts/release-mac.sh X.Y.Z --cli /tmp/clodex
+```
+
+Every Mac release is signed with the certificate in `apps/menubar/signing/release.pem`, which `scripts/install.sh` and `src/layout.rs` pin. Its key is the `MACOS_SIGNING_KEY_BASE64` Actions secret and the Keychain item `amxv/clodex release signing key`. Never replace either, or the bundle identifiers: users would lose their macOS permissions, and installed copies would refuse the update.
+
+`src/layout.rs` owns where things live on a Mac and moves installs from before 0.5.1. The updater of those releases is compiled in. It needs `clodex` and `Clodex.app` side by side in the archive's `clodex-aarch64-apple-darwin` folder, so keep that shape: someone can update from such a release at any time. Never publish an `x86_64-apple-darwin` archive again; its absence is what keeps Intel installs on 0.5.0.
+
+Deploy the site after the Mac archive is up when `scripts/install.sh` changed.
 
 ## The relay Worker
 

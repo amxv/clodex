@@ -88,6 +88,14 @@ pub async fn background(paths: &Paths) -> Result<Option<Due>> {
     if crate::lifecycle::running(paths).await?.is_some() {
         return Ok(None);
     }
+    // An updater from before 0.5.1 may have just installed this release.
+    if UpdateLock::is_free(paths)
+        && let Some(moved) = crate::layout::adopt_or_warn()
+    {
+        // The menu bar app that asked is replaced by one that asks again.
+        moved.reopen_menubar();
+        return Ok(None);
+    }
     let enabled = crate::autostart::load(paths)?.automatic_updates;
     let state = UpdateState::load(paths);
     let reason = due(

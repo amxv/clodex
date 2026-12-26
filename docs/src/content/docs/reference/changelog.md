@@ -5,6 +5,13 @@ order: 5
 category: Reference
 ---
 
+## 0.5.1
+
+- On a Mac, Clodex.app now lives in `~/Applications` with the `clodex` command inside it, and `~/.local/bin/clodex` is a link to it. An existing install moves by itself: right after an update that restarts clodex, or, if clodex was stopped, the next time you start it or its menu bar app looks for updates. Your relay, connector, settings, history, start folder and login choices stay as they are.
+- Mac releases are signed with one clodex certificate that never changes, so macOS keeps permissions through later updates. This one update changes the signature and the place of the app, so macOS may ask for access to protected folders one more time.
+- Mac builds are for Apple silicon only from this version on. clodex on an Intel Mac stays on 0.5.0 and keeps working; its automatic update reports that there is no download for it.
+- Linux and Windows are unchanged, and there is no need to run `clodex setup` again.
+
 ## 0.5.0
 
 - New tool `ReceiveFile`: Claude can save a file from its own sandbox (a PDF, an image, a zip, up to 100 MB) straight to your computer. It uploads the file to a one-time link on your relay, and clodex saves it once its size and SHA-256 match. claude.ai has to allow its sandbox to connect to your relay: add the relay's host as an additional allowed domain under **Settings > Capabilities**. See Tools, "Files from Claude's sandbox".

@@ -1,8 +1,8 @@
 name: Release
 
-# Push a tag like v0.1.0 (matching Cargo.toml) to build and test every
-# platform on native runners and publish a GitHub Release with the
-# archives and SHA256SUMS. Running the workflow by hand (workflow_dispatch) is a
+# Push a tag like v0.1.0 (matching Cargo.toml) to build and test Linux and
+# Windows on native runners and publish a GitHub Release with the archives
+# and SHA256SUMS. release-macos.yml then adds the Mac archive. Running the workflow by hand (workflow_dispatch) is a
 # dry run: it builds, tests and uploads the same archives as the `dist`
 # artifact, and never publishes.
 on:
@@ -21,13 +21,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            os: macos-15
-          # Apple's toolchain targets both architectures, and the Apple Silicon
-          # runners build several times faster than the Intel ones. The test
-          # job runs the x86_64 suite on an Intel Mac.
-          - target: x86_64-apple-darwin
-            os: macos-15
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
           - target: aarch64-unknown-linux-musl
@@ -82,10 +75,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            os: macos-15
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
           - target: aarch64-unknown-linux-musl
@@ -131,7 +120,7 @@ jobs:
         working-directory: dist
         run: |
           # The asset names scripts/install.sh and scripts/install.ps1 download.
-          expected="clodex-aarch64-apple-darwin.tar.gz clodex-aarch64-unknown-linux-musl.tar.gz clodex-x86_64-apple-darwin.tar.gz clodex-x86_64-pc-windows-gnu.zip clodex-x86_64-unknown-linux-musl.tar.gz"
+          expected="clodex-aarch64-unknown-linux-musl.tar.gz clodex-x86_64-pc-windows-gnu.zip clodex-x86_64-unknown-linux-musl.tar.gz"
           actual=$(printf '%s\n' * | LC_ALL=C sort | paste -sd' ' -)
           [ "$actual" = "$expected" ] || { echo "archives: $actual, expected: $expected" >&2; exit 1; }
           sha256sum clodex-* > SHA256SUMS
