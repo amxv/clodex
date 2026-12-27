@@ -2,12 +2,10 @@
 
 use std::path::Path;
 
-use crate::change::{
-    Change, MODIFIED_SINCE_READ, NOT_READ, created, is_directory, updated, write_file,
-};
+use crate::change::{Change, MODIFIED_SINCE_READ, NOT_READ, created, is_directory, updated};
 use crate::read::missing_file_message;
 use crate::read_log::{ReadStamp, hash_bytes};
-use crate::text::{number_lines, unified_diff};
+use crate::text::number_lines;
 
 /// An exact string replacement. An empty `old_string` creates the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +37,7 @@ fn try_edit(
     let display = path.display();
     if !path.exists() {
         if edit.old_string.is_empty() {
-            return replace(path, "", edit.new_string, created(path));
+            return Change::apply(path, "", edit.new_string, created(path));
         }
         return Err(missing_file_message(cwd));
     }
@@ -55,7 +53,7 @@ fn try_edit(
     };
     if edit.old_string.is_empty() {
         if original.trim().is_empty() {
-            return replace(path, &original, edit.new_string, updated(path));
+            return Change::apply(path, &original, edit.new_string, updated(path));
         }
         return Err("Cannot create new file - file already exists.".to_owned());
     }
@@ -113,13 +111,7 @@ fn try_edit(
     if changed_since_read {
         text.push_str("\n\nNote: this file had other changes on disk since you last read it. Read it again before edits that depend on the surrounding content.");
     }
-    replace(path, &original, &updated, text)
-}
-
-fn replace(path: &Path, old: &str, new: &str, text: String) -> Result<Change, String> {
-    write_file(path, new)?;
-    let diff = unified_diff(&path.display().to_string(), old, new);
-    Ok(Change::done(text, diff, new))
+    Change::apply(path, &original, &updated, text)
 }
 
 /// A few numbered lines around the replacement.
