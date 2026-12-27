@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::ToolOutput;
 use crate::read_log::ReadStamp;
+use crate::text::unified_diff;
 
 pub const NOT_READ: &str = "File has not been read yet. Read it first before writing to it.";
 pub const MODIFIED_SINCE_READ: &str = "File has been modified since read, either by the user or by a linter. Read it again before attempting to write it.";
@@ -28,13 +29,15 @@ impl Change {
         })
     }
 
-    /// The file at `path` was given `content`.
-    pub(crate) fn done(text: String, diff: String, content: &str) -> Self {
-        Self {
+    /// Write `new` to the file at `path`, which held `old`, and report it
+    /// with `text`. Every change goes through here.
+    pub(crate) fn apply(path: &Path, old: &str, new: &str, text: String) -> Result<Self, String> {
+        write_file(path, new)?;
+        Ok(Self {
             output: ToolOutput::ok(text),
-            diff: Some(diff),
-            stamp: Some(ReadStamp::whole(content.as_bytes())),
-        }
+            diff: Some(unified_diff(&path.display().to_string(), old, new)),
+            stamp: Some(ReadStamp::whole(new.as_bytes())),
+        })
     }
 }
 
@@ -52,7 +55,7 @@ pub(crate) fn is_directory(path: &Path) -> String {
 
 /// Write a file in place (like Claude Code), so symlinks, hard links, ownership and
 /// permissions of an existing file are kept. Parent directories are created.
-pub(crate) fn write_file(path: &Path, content: &str) -> Result<(), String> {
+fn write_file(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {

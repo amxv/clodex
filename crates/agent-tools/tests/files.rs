@@ -252,3 +252,38 @@ fn write_keeps_links_and_permissions() {
     let mode = std::fs::metadata(&real).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o750);
 }
+
+/// Finding the smallest diff of so many scattered changes takes far longer
+/// than the limit on any machine, so each diff must be the coarse one, which
+/// also shows lines that stayed the same as removed and added again.
+#[test]
+fn no_change_waits_long_for_the_smallest_diff() {
+    const LINES: usize = 40_000;
+    let text = |word: &str| -> String {
+        (0..LINES / 2)
+            .map(|i| format!("{i} {word}\n{i} same\n"))
+            .collect()
+    };
+    let coarse = |change: Change| {
+        assert!(!change.output.is_error, "{}", change.output.text);
+        let diff = change.diff.unwrap();
+        assert!(diff.contains("\n-1 same\n"), "{}", &diff[..200]);
+    };
+    let mut c = Conversation::new();
+    let path = c.file("long.txt", text("old"));
+    let range = ReadRange {
+        offset: Some(1.0),
+        limit: Some(1.0),
+    };
+    c.read_range(&path, range);
+    let everywhere = Edit {
+        old_string: "old",
+        new_string: "new",
+        replace_all: true,
+    };
+    let edited = edit(&path, c.cwd(), c.log.seen(&path), everywhere);
+    c.log.record(&path, edited.stamp);
+    assert_eq!(content(&path), text("new"));
+    coarse(edited);
+    coarse(c.write(&path, &text("newer")));
+}

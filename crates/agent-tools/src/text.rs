@@ -14,6 +14,8 @@ pub const MAX_BASH_INLINE_CHARS: usize = 30_000;
 pub const BASH_PREVIEW_CHARS: usize = 2_000;
 /// Hard ceiling for any single tool result; claude.ai accepts about 150,000.
 pub const MAX_RESULT_CHARS: usize = 140_000;
+/// How long to look for the smallest diff before settling for a coarser one.
+pub const DIFF_SEARCH_TIME: Duration = Duration::from_millis(500);
 
 static ANSI: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
@@ -133,22 +135,16 @@ pub fn number_lines<'a>(lines: impl Iterator<Item = &'a str>, first_line: usize)
     out
 }
 
-/// Unified diff of a change (bounded).
+/// Unified diff of a change, bounded in size and in the time it takes. Looking
+/// for the smallest diff takes time that grows with the square of the number
+/// of changed lines, so after [`DIFF_SEARCH_TIME`] the rest is shown as one
+/// block of removed and added lines.
 pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
-    format_diff(path, &TextDiff::from_lines(old, new))
+    diff_within(DIFF_SEARCH_TIME, path, old, new)
 }
 
-/// Like [`unified_diff`], but settles for a coarser diff when looking for the
-/// smallest one takes longer than `limit`. Two long texts with nothing in
-/// common take time that grows with the square of their length.
-pub fn unified_diff_within(limit: Duration, path: &str, old: &str, new: &str) -> String {
-    format_diff(
-        path,
-        &TextDiff::configure().timeout(limit).diff_lines(old, new),
-    )
-}
-
-fn format_diff<'a>(path: &str, diff: &'a TextDiff<'a, 'a, 'a, str>) -> String {
+fn diff_within(limit: Duration, path: &str, old: &str, new: &str) -> String {
+    let diff = TextDiff::configure().timeout(limit).diff_lines(old, new);
     let text = diff
         .unified_diff()
         .context_radius(3)
@@ -211,14 +207,9 @@ mod tests {
     fn a_diff_out_of_time_still_has_every_line() {
         let old: String = (0..500).map(|i| format!("old {i}\n")).collect();
         let new: String = (0..500).map(|i| format!("new {i}\n")).collect();
-        let d = unified_diff_within(Duration::ZERO, "/x.txt", &old, &new);
+        let d = diff_within(Duration::ZERO, "/x.txt", &old, &new);
         assert_eq!(d.lines().filter(|l| l.starts_with("-old ")).count(), 500);
         assert_eq!(d.lines().filter(|l| l.starts_with("+new ")).count(), 500);
-        let limit = Duration::from_secs(60);
-        assert_eq!(
-            unified_diff_within(limit, "/x.txt", "a\nb\n", "a\nc\n"),
-            unified_diff("/x.txt", "a\nb\n", "a\nc\n")
-        );
     }
 
     #[test]
