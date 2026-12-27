@@ -1,0 +1,42 @@
+---
+// Claude's team in the cloud, your computer below it, and clodex as the switch
+// between them. The switch works: it is a real checkbox, and the styles in
+// styles/landing/team.css follow its state.
+import ClaudeMark from "./ClaudeMark.astro";
+
+const team = [
+  { agent: "Coordinator", role: "The Claude you talk to", need: "The notes you wrote last night", tool: "Read", call: "~/notes/launch.md", lead: true },
+  { agent: "Fix the login test", role: "Working", need: "The test that only fails on your machine", tool: "Bash", call: "npm test -- login" },
+  { agent: "Write the release notes", role: "Working", need: "The commits you haven't pushed", tool: "Bash", call: "git log @{u}.." },
+  { agent: "Make the launch deck", role: "Ready for review", need: "The Desktop you want it on", tool: "ReceiveFile", call: "~/Desktop/launch.pdf" }
+];
+---
+
+<div class="cx-team">
+  <p class="cx-team__zone cx-team__zone--cloud">Your Claude Project, in the cloud</p>
+  {team.map((member, i) => (
+    <div class:list={["cx-agent", member.lead && "cx-agent--lead"]} style={`--col:${i + 1}`}>
+      <ClaudeMark size="18" />
+      <strong>{member.agent}</strong>
+      <span>{member.role}</span>
+    </div>
+  ))}
+
+  {team.map((_, i) => <i class="cx-wire" style={`--col:${i + 1}`} aria-hidden="true" />)}
+  <div class="cx-gate">
+    <label class="cx-switch">
+      <input type="checkbox" role="switch" aria-label="clodex" checked />
+      <span class="cx-switch__track" aria-hidden="true"></span>
+      <span class="cx-switch__on"><b>clodex is on</b> stops in 3h 12m</span>
+      <span class="cx-switch__off"><b>clodex is off</b> nothing gets through</span>
+    </label>
+  </div>
+
+  <p class="cx-team__zone cx-team__zone--computer">Your computer</p>
+  {team.map((member, i) => (
+    <div class="cx-thing" style={`--col:${i + 1}`}>
+      <strong>{member.need}</strong>
+      <span class="cx-thing__call"><b>{member.tool}</b> {member.call}</span>
+    </div>
+  ))}
+</div>

@@ -1,16 +1,16 @@
 ---
 title: "Setup"
-description: "What clodex setup does, the one permission its Cloudflare token needs, connecting claude.ai and Gemini, re-running it, and moving from the older Tunnel setup."
+description: "What clodex setup does, the one permission its Cloudflare token needs, connecting claude.ai, experimental Gemini support, re-running it, and moving from the older Tunnel setup."
 order: 2
 category: Guide
 summary: "How clodex setup deploys your relay, what the token needs, pairing codes, automatic updates, and moving from 0.1.x."
 ---
 
-`clodex setup` connects claude.ai and the Gemini web app to your computer through a **relay**: a small Cloudflare Worker that runs in your own free Cloudflare account, on a `workers.dev` address. The chat app talks to the relay. clodex opens a connection out to the relay when it starts, so nothing on your computer listens for connections from the internet.
+`clodex setup` connects claude.ai, and with it your Claude Projects, to your computer through a **relay**: a small Cloudflare Worker that runs in your own free Cloudflare account, on a `workers.dev` address. claude.ai talks to the relay. clodex opens a connection out to the relay when it starts, so nothing on your computer listens for connections from the internet.
 
 ```
-claude.ai or Gemini  ->  https://clodex-xxxx.<you>.workers.dev/mcp   your relay (Cloudflare Worker, your account)
-                     <-  outbound WebSocket opened by clodex            clodex on your computer
+claude.ai  ->  https://clodex-xxxx.<you>.workers.dev/mcp   your relay (your Cloudflare account)
+           <-  outbound WebSocket opened by clodex         clodex on your computer
 ```
 
 ## Running setup
@@ -35,9 +35,11 @@ Setup writes `~/.config/clodex/config.toml` (no secrets) and `~/.config/clodex/r
 
 ## Connecting claude.ai
 
-1. **Settings > Connectors > Add custom connector**.
-2. Name `clodex`, the connector URL from setup, advanced OAuth fields empty.
+1. Open [**Customize > Connectors**](https://claude.ai/customize/connectors) (**Plugins** in some accounts), click **Add**, then **Add custom connector**.
+2. Paste the connector URL from setup, name it `clodex`, keep the sign-in settings Claude picks, and click **Add** (after **Continue**, if your dialog has it).
 3. **Connect**, then type the pairing code on the page that opens.
+
+You do this once. The connector belongs to your Claude account, and the agents in your Projects get it from there: see [Claude Projects](/docs/guide/claude-projects). On Team and Enterprise plans, an owner has to add a custom connector for the organization before you can connect to it. On the Free plan you can have one custom connector.
 
 A pairing code works once and expires after 10 minutes. Five wrong tries cancel it. Get a new one at any time, whether clodex is running or not:
 
@@ -51,13 +53,13 @@ claude.ai cannot edit a connector. To change its URL, remove it and add it again
 
 ## Connecting Gemini
 
-The same connector URL works in the Gemini web app, with no extra setup. Google offers custom apps to personal Google Accounts in the US, with Gemini Apps Activity (History) on.
+Gemini support is **experimental**. The same connector URL works in the Gemini web app, with no extra setup, but Gemini allows less than claude.ai: a tool call ends after about a minute, images don't come through, and all Gemini chats share one agent and one working folder. Google offers custom apps only to personal Google Accounts in the US, with Gemini Apps Activity (History) on.
 
 1. In [gemini.google.com](https://gemini.google.com), open **Settings > Connected Apps** and click **Add a custom app**.
 2. Paste the connector URL. Leave the client ID and secret under **Show more** empty. Click **Next** and accept Google's notice about custom apps.
 3. On the page that opens, type a pairing code from `clodex pair`. The page says **Connected** and returns you to Gemini.
 
-Mention the app with `@` in a chat to make sure Gemini uses it. claude.ai and Gemini can be connected at the same time. Gemini's limits differ from claude.ai's: see [Tools > Gemini](/docs/reference/tools#gemini).
+Mention the app with `@` in a chat to make sure Gemini uses it. claude.ai and Gemini can be connected at the same time. For the limits in detail, see [Tools > Gemini](/docs/reference/tools#gemini).
 
 ## Updates
 

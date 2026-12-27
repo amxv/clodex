@@ -70,9 +70,12 @@ pub async fn run(paths: &Paths, opts: SetupOptions) -> Result<Config> {
     let interactive = interactive();
 
     println!(
-        "clodex connects claude.ai or Gemini to this computer through a small relay that runs in your own"
+        "clodex is the missing filesystem connector for claude.ai and Claude Projects. It connects them to"
     );
-    println!("free Cloudflare account. No domain, payment card or extra software is needed.\n");
+    println!(
+        "this computer through a small relay that runs in your own free Cloudflare account. No domain,"
+    );
+    println!("payment card or extra software is needed.\n");
 
     let token = match opts.api_token.clone() {
         Some(token) => token,
@@ -369,11 +372,11 @@ async fn finish(
         println!("To connect again from somewhere else, run `clodex pair` for a new code.");
     } else {
         let code = api.pair().await?;
-        println!("\nIn claude.ai, open Settings > Connectors:");
+        println!("\nIn claude.ai, open Customize > Connectors:");
         println!(
-            "  1. Click \"Add custom connector\". Name it clodex and paste the URL above. Leave the"
+            "  1. Click Add, then \"Add custom connector\". Paste the URL above and name it clodex. Keep the"
         );
-        println!("     advanced OAuth fields empty. Click Add.");
+        println!("     sign-in settings Claude picks, and click Add.");
         println!("  2. Click Connect. On the page that opens, enter this pairing code:");
         println!();
         println!("       {}", code.code);
@@ -383,14 +386,17 @@ async fn finish(
             code.expires_in / 60
         );
         println!(
-            "\nOr in Gemini (gemini.google.com), open Settings > Connected Apps, click \"Add a custom"
+            "\nGemini support is experimental. To try it, open Settings > Connected Apps at gemini.google.com,"
         );
         println!(
-            "app\", paste the same URL and click Next. Enter a pairing code on the page that opens."
+            "click \"Add a custom app\", paste the same URL, click Next and enter a pairing code."
         );
         open(CLAUDE_CONNECTORS_URL, open_pages);
     }
-    println!("\nThen run `clodex start` in the folder you want Claude to start in.");
+    println!(
+        "\nThen run `clodex start` in the folder you want Claude to start in, and tell Claude to look on"
+    );
+    println!("your computer.");
     Ok(())
 }
 

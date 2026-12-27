@@ -60,7 +60,7 @@
 .cx-install__tabs button[aria-selected="true"] { background: var(--cx-hover); color: var(--cx-text); }
 
 /* Chat + Liveboard stage */
-.cx-stage { position: relative; min-height: 42rem; }
+.cx-stage { position: relative; }
 
 .cx-stage::before {
   position: absolute;
@@ -76,12 +76,24 @@
   position: relative;
   z-index: 2;
   width: min(100%, 27rem);
-  padding: 1.25rem;
+  padding: 1.25rem 1.25rem 2.1rem;
   border: 1px solid var(--cx-border);
   border-radius: 18px;
   background: var(--cx-raised);
   box-shadow: var(--cx-shadow);
 }
+
+.cx-chat__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -1.25rem -1.25rem 1.1rem;
+  padding: 0.7rem 1.25rem;
+  border-bottom: 1px solid var(--cx-border);
+  color: var(--cx-muted);
+  font-size: 0.78rem;
+}
+.cx-chat__bar b { color: var(--cx-text); font-weight: 600; }
 
 .cx-chat__user {
   width: fit-content;
@@ -117,23 +129,28 @@
   animation-delay: calc(700ms + var(--i) * 260ms);
 }
 .cx-call b { color: var(--cx-text); font-weight: 500; }
+.cx-call--thread { align-items: center; font-family: var(--cx-sans); font-size: 0.8rem; }
+.cx-call--thread span { margin-left: auto; color: var(--cx-muted); font-size: 0.74rem; }
 .cx-chat__done { animation: cx-pop 500ms ease both; animation-delay: 1.9s; }
 
 .cx-board {
-  position: absolute;
-  top: 20.5rem;
-  right: 0;
-  z-index: 1;
+  position: relative;
+  z-index: 3;
   display: grid;
   gap: 0.5rem;
-  width: min(80%, 24rem);
+  width: min(100%, 33rem);
+  margin: -0.9rem 0 0 auto;
   padding: 0 0.55rem 0.6rem;
   border: 1px solid var(--cx-border);
   border-radius: 12px;
   background: var(--cx-surface);
   box-shadow: var(--cx-shadow);
-  transform: translateX(6%);
 }
+.cx-board__cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+.cx-board__col { display: grid; align-content: start; gap: 0.4rem; min-width: 0; }
+.cx-board__agent { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.15rem 0.2rem 0; font-size: 0.76rem; white-space: nowrap; }
+.cx-board__agent b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
+.cx-board__agent span { color: var(--cx-muted); font-family: var(--cx-mono); font-size: 0.64rem; }
 
 .cx-board__bar {
   display: flex;

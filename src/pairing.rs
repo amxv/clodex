@@ -21,7 +21,7 @@ pub async fn new_code(paths: &Paths, config: &Config) -> Result<PairingCode> {
 pub fn print_code(code: &PairingCode, config: &Config) {
     println!("Pairing code: {}", code.code);
     println!(
-        "It works once, within {} minutes. In claude.ai or Gemini, connect the clodex connector",
+        "It works once, within {} minutes. In claude.ai, or Gemini (experimental), connect the clodex connector",
         code.expires_in / 60
     );
     println!(

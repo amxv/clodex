@@ -1,7 +1,6 @@
 @media (max-width: 1000px) {
   .cx-hero { grid-template-columns: minmax(0, 1fr); }
-  .cx-stage { min-height: 0; padding-bottom: 1rem; }
-  .cx-board { position: relative; top: auto; width: min(100%, 26rem); margin: -2rem 0 0 auto; transform: none; }
+  .cx-stage { padding-bottom: 1rem; }
   .cx-path { grid-template-columns: minmax(0, 1fr); }
   .cx-link { height: 2.75rem; }
   .cx-link::before { inset: 0.3rem auto 0.3rem 50%; border-top: 0; border-left: 1.5px dashed var(--cx-border-strong); }
@@ -21,8 +20,9 @@
   .cx-tools,
   .cx-docs__grid { grid-template-columns: minmax(0, 1fr); }
   .cx-step { grid-template-columns: minmax(0, 1fr); padding: 1.25rem; }
-  .cx-chat { padding: 1rem; }
-  .cx-board { margin-top: -1.25rem; width: 92%; }
+  .cx-chat { padding: 1rem 1rem 2rem; }
+  .cx-chat__bar { margin: -1rem -1rem 1rem; padding-inline: 1rem; }
+  .cx-board__cols { grid-template-columns: minmax(0, 1fr); }
   .cx-trust { padding: 1.4rem; }
   .cx-cmd code { font-size: 0.78rem; }
   .cx-actions .cx-btn { flex: 1 1 auto; justify-content: center; }

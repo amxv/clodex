@@ -383,7 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "Pairing code: \(pairing.code)"
-            alert.informativeText = "Copied to the clipboard. Connect the clodex connector (\(pairing.connector_url)) in claude.ai (Settings > Connectors) or in Gemini (Settings > Connected Apps), and enter this code on the page that opens. It works once, within \(pairing.expires_in / 60) minutes."
+            alert.informativeText = "Copied to the clipboard. Connect the clodex connector (\(pairing.connector_url)) in claude.ai (Customize > Connectors), or in Gemini (experimental, Settings > Connected Apps), and enter this code on the page that opens. It works once, within \(pairing.expires_in / 60) minutes."
             alert.addButton(withTitle: "Open claude.ai Connectors")
             alert.addButton(withTitle: "Open Gemini Connected Apps")
             alert.addButton(withTitle: "Done")

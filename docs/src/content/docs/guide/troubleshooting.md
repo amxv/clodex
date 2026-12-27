@@ -1,7 +1,7 @@
 ---
 title: "Troubleshooting"
 description: "Fix common setup, connection and startup problems."
-order: 6
+order: 7
 category: Guide
 ---
 

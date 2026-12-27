@@ -3,9 +3,9 @@ title: "Tools"
 description: "The exact contract of clodex's Bash, Read, Edit, ReceiveFile, TaskStop and SetAgentAlias tools."
 order: 1
 category: Reference
-summary: "Names, parameters and results follow Claude Code, adjusted for claude.ai's and Gemini's limits."
+summary: "Names, parameters and results follow Claude Code, adjusted for claude.ai's limits, and for Gemini's (experimental)."
 ---
-The tool names, parameters and messages follow Claude Code. Differences come from the chat apps' limits. In claude.ai a tool call must finish within **230 seconds** (claude.ai's documentation says 240, but it gives up at 230), and a result can be at most about **150,000 characters**. Gemini gives up on a tool call after **about a minute**; see [Gemini](#gemini) below.
+The tool names, parameters and messages follow Claude Code. Differences come from the limits of claude.ai, and of Gemini, which clodex supports experimentally. In claude.ai a tool call must finish within **230 seconds** (claude.ai's documentation says 240, but it gives up at 230), and a result can be at most about **150,000 characters**. Gemini (experimental) gives up on a tool call after **about a minute**; see [Gemini](#gemini) below.
 
 | Tool | Parameters | Behaviour |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ When claude.ai makes a file with its own code execution (a PDF, an image, a zip)
 
 ## Gemini
 
-The same relay and connector URL serve the Gemini web app. The relay knows which app a call comes from by the sign-in its token belongs to, and clodex adapts to Gemini's limits, all observed in real Gemini chats:
+Gemini support is **experimental**: it works, with tighter limits than claude.ai. The same relay and connector URL serve the Gemini web app, which Google opens to custom apps only for personal accounts in the US. The relay knows which app a call comes from by the sign-in its token belongs to, and clodex adapts to Gemini's limits, all observed in real Gemini chats:
 
 - **About a minute per call.** Gemini ends a tool call with "MCP request timed out" (`DEADLINE_EXCEEDED`) somewhere between 55 and 80 seconds, and documents no limit. So Bash waits 50 s by default and at most, then moves the command to the background and returns its task ID, as at claude.ai's limit. Use `run_in_background` for anything longer. Gemini does not close the request when it gives up, so clodex cannot tell a timed-out call from a slow one; a command Gemini gave up on keeps running to its own timeout.
 - **No conversation ID.** Gemini sends nothing that tells one chat from another, so every Gemini chat shares one Agent, `gemo`, with one working directory and one read-before-edit state. Two Gemini chats working at once share them too.

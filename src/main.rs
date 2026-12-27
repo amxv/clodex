@@ -13,7 +13,7 @@ use clodex::setup::{self, SetupOptions};
 use clodex::update::cli as update_cli;
 use clodex::{autostart, lifecycle, menubar, pairing};
 
-/// Give claude.ai and Gemini Claude Code style tools (Bash, Read, Edit) on this computer.
+/// The missing filesystem connector for claude.ai and Claude Projects: Claude Code's Bash, Read and Edit tools on this computer.
 #[derive(Parser, Debug)]
 #[command(name = "clodex", version, about)]
 struct Cli {
@@ -51,7 +51,7 @@ enum Command {
     },
     /// Stop clodex and every command it started. Chat apps stay connected but can't reach this computer.
     Stop,
-    /// Print a one-time pairing code for connecting claude.ai or Gemini to this computer.
+    /// Print a one-time pairing code for connecting claude.ai, or Gemini (experimental), to this computer.
     Pair {
         #[arg(long)]
         json: bool,

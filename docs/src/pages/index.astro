@@ -1,43 +1,51 @@
 ---
 import BaseLayout from "zuedocs/layouts/BaseLayout.astro";
 import ClaudeMark from "../components/ClaudeMark.astro";
+import TeamDiagram from "../components/TeamDiagram.astro";
 import { primaryNav, siteConfig } from "../data/docs";
+import changelog from "../content/docs/reference/changelog.md?raw";
 import "../styles/landing.css";
 
+const version = changelog.match(/^## (\d\S*)/m)?.[1];
 const installUnix = "curl -fsSL https://clodex.ashray.xyz/install.sh | sh";
 const installWindows = "irm https://clodex.ashray.xyz/install.ps1 | iex";
 
 const tools = [
   {
     name: "Bash",
-    meta: "bun test --filter auth",
-    body: "Your own shell. A cd carries over to the next command, and anything still running at the chat app's limit moves to the background: after 200 seconds in claude.ai, 50 in Gemini."
+    meta: "npm run dev",
+    body: "Your own shell. A cd carries over to the next command, and anything still running after 200 seconds moves to the background, before claude.ai gives up on it."
   },
   {
     name: "Read",
-    meta: "src/auth/session.ts · 184 lines",
+    meta: "~/notes/launch.md · 84 lines",
     body: "cat -n numbered lines with offsets and limits, images returned as images, and Claude Code's own messages for missing, empty and binary files."
   },
   {
     name: "Edit",
     meta: "src/auth/session.ts  +3 −1",
     body: "Exact string replacement with read-before-edit, and Claude Code's errors when a string is missing or not unique."
+  },
+  {
+    name: "ReceiveFile",
+    meta: "~/Desktop/launch.pdf · 2.4 MB",
+    body: "What Claude makes in the cloud lands on your computer, checked byte for byte, up to 100 MB. Claude's network settings have to allow your relay first."
   }
 ];
 
 const docsLinks = [
-  ["Quick start", "/docs/guide/quick-start", "Install, set up, connect claude.ai or Gemini and run your first chat."],
-  ["Setup", "/docs/guide/setup", "What setup deploys, pairing codes and automatic updates."],
-  ["Liveboard", "/docs/guide/liveboard", "Per-chat columns, live output, diffs and aliases."],
-  ["Menu bar", "/docs/guide/menu-bar", "Start, stop, time limits and Configure on macOS."],
-  ["Tools", "/docs/reference/tools", "The exact Bash, Read, Edit and TaskStop contract."],
+  ["Quick start", "/docs/guide/quick-start", "Install, set up, connect claude.ai and ask your first question."],
+  ["Claude Projects", "/docs/guide/claude-projects", "The coordinator and its agents on your computer, and how much they ask you first."],
+  ["Setup", "/docs/guide/setup", "What setup deploys, pairing codes, updates and Gemini (experimental)."],
+  ["Liveboard", "/docs/guide/liveboard", "A column per agent, live output, diffs and aliases."],
+  ["Tools", "/docs/reference/tools", "The exact Bash, Read, Edit, ReceiveFile and TaskStop contract."],
   ["Security model", "/docs/reference/security", "Your own relay, pairing codes and what never leaves your machine."]
 ];
 ---
 
 <BaseLayout
   title={`${siteConfig.name} | ${siteConfig.strapline}`}
-  description="Give claude.ai and Gemini Claude Code's Bash, Read and Edit tools on your own computer, through a relay in your own free Cloudflare account, with a live view of every tool call."
+  description="Just tell Claude to look on your computer. clodex gives claude.ai, and the agents a Claude Project runs, your own files and shell, only while you have it on."
   siteConfig={siteConfig}
   primaryNav={primaryNav}
 >
@@ -46,13 +54,13 @@ const docsLinks = [
     <section class="cx-hero cx-shell">
       <div class="cx-hero__copy">
         <a class="cx-pill rise" style="--d:0" href="/docs/reference/changelog">
-          <span class="cx-pill__tag">0.3.0</span>
-          Automatic updates, and your CLAUDE.md comes along
+          <span class="cx-pill__tag">{version}</span>
+          See what's new in clodex
           <span aria-hidden="true">→</span>
         </a>
-        <h1 class="rise" style="--d:1">Let Claude work on <em>your own</em> computer.</h1>
+        <h1 class="rise" style="--d:1">Just tell Claude to <em>look on your computer.</em></h1>
         <p class="cx-lede rise" style="--d:2">
-          clodex gives claude.ai the Bash, Read and Edit tools Claude already knows from Claude Code, on your Mac, Linux or Windows machine. The same connector works in the Gemini web app. It connects through a small relay in your own free Cloudflare account: no domain, no card, no cloudflared.
+          In a Claude Project, you talk to one Claude while it puts others to work in the cloud. clodex is the missing filesystem connector: switch it on, and any of them can open the files on your own computer and run commands there. Switch it off, and none of them can.
         </p>
 
         <div class="cx-install rise" style="--d:3" data-tabs>
@@ -79,160 +87,110 @@ const docsLinks = [
         </div>
       </div>
 
-      <!-- Chat + Liveboard composition -->
-      <div class="cx-stage rise" style="--d:3" aria-label="A claude.ai chat using clodex, with the Liveboard showing the same tool calls">
+      <!-- A Project conversation, and the Liveboard showing the coordinator and one of its agents -->
+      <div class="cx-stage rise" style="--d:3" role="img" aria-label="In a Claude Project, you ask the coordinator to look on your computer. It finds out why your app won't start, while the Liveboard shows its commands next to those of an agent it leads.">
         <div class="cx-chat">
-          <div class="cx-chat__user">The session tests fail after the refactor. Can you find out why and fix it?</div>
+          <div class="cx-chat__bar"><b>App relaunch</b><span>Project</span></div>
+          <div class="cx-chat__user">CI is green, but the app won't start on my laptop. Look on my computer.</div>
           <div class="cx-chat__claude">
             <span class="cx-chat__avatar"><ClaudeMark size="15" /></span>
             <div class="cx-chat__body">
-              <p>I'll run the auth tests on your machine first.</p>
+              <p>Looking now. I've also put an agent on yesterday's merge.</p>
               <div class="cx-calls">
-                <span class="cx-call" style="--i:0"><b>Bash</b> bun test --filter auth</span>
-                <span class="cx-call" style="--i:1"><b>Read</b> src/auth/session.ts</span>
-                <span class="cx-call" style="--i:2"><b>Edit</b> src/auth/session.ts</span>
-                <span class="cx-call" style="--i:3"><b>Bash</b> bun test --filter auth</span>
+                <span class="cx-call cx-call--thread" style="--i:0"><i class="cx-dot cx-dot--live"></i><b>Check yesterday's merge</b><span>Working</span></span>
+                <span class="cx-call" style="--i:1"><b>Bash</b> npm run dev</span>
+                <span class="cx-call" style="--i:2"><b>Read</b> ~/code/app/.nvmrc</span>
               </div>
-              <p class="cx-chat__done">The expiry check compared seconds with milliseconds. Fixed, and all 24 tests pass.</p>
+              <p class="cx-chat__done">Found it. The merge needs Node 24, and your laptop has 22. Shall I update it?</p>
             </div>
           </div>
         </div>
 
         <div class="cx-board">
           <div class="cx-board__bar">
-            <span class="cx-board__title"><i class="cx-dot cx-dot--live"></i> Fix session expiry</span>
-            <span class="cx-board__id">k7m2</span>
+            <span class="cx-board__title"><i class="cx-dot cx-dot--live"></i> Liveboard</span>
+            <span class="cx-board__id">127.0.0.1</span>
           </div>
-          <div class="cx-card">
-            <div class="cx-card__line"><i class="cx-dot cx-dot--ok"></i><span class="cx-chip">Bash</span><code>bun test --filter auth</code></div>
-            <pre class="cx-out"><span class="ok">✓</span> 23 pass
-<span class="bad">✗</span> 1 fail  session.test.ts:41</pre>
-            <div class="cx-card__meta">exit 1 · 1.8s · ~/code/app</div>
-          </div>
-          <div class="cx-card">
-            <div class="cx-card__line"><i class="cx-dot cx-dot--ok"></i><span class="cx-chip">Edit</span><code>src/auth/session.ts</code><span class="cx-count"><span class="add">+1</span> <span class="del">−1</span></span></div>
-            <pre class="cx-diff"><span class="del">- return exp &lt; Date.now();</span>
-<span class="add">+ return exp * 1000 &lt; Date.now();</span></pre>
-          </div>
-          <div class="cx-card">
-            <div class="cx-card__line"><i class="cx-dot cx-dot--ok"></i><span class="cx-chip">Bash</span><code>bun test --filter auth</code></div>
-            <div class="cx-card__meta">exit 0 · 1.6s · 24 pass</div>
+          <div class="cx-board__cols">
+            <div class="cx-board__col">
+              <div class="cx-board__agent"><b>Coordinator</b><span>k7m2</span></div>
+              <div class="cx-card">
+                <div class="cx-card__line"><i class="cx-dot cx-dot--ok"></i><span class="cx-chip">Bash</span><code>npm run dev</code></div>
+                <pre class="cx-out"><span class="bad">✗</span> needs Node 24
+  found 22.11.0</pre>
+                <div class="cx-card__meta">exit 1 · 0.9s · ~/code/app</div>
+              </div>
+              <div class="cx-card">
+                <div class="cx-card__line"><i class="cx-dot cx-dot--ok"></i><span class="cx-chip">Read</span><code>~/code/app/.nvmrc</code></div>
+              </div>
+            </div>
+            <div class="cx-board__col">
+              <div class="cx-board__agent"><b>Check yesterday's merge</b><span>p4xw</span></div>
+              <div class="cx-card">
+                <div class="cx-card__line"><i class="cx-dot cx-dot--ok"></i><span class="cx-chip">Bash</span><code>git log @&#123;u&#125;..</code></div>
+                <pre class="cx-out">a41c9e2 Try the new cache
+not pushed yet</pre>
+                <div class="cx-card__meta">exit 0 · 0.1s · ~/code/app</div>
+              </div>
+              <div class="cx-card">
+                <div class="cx-card__line"><i class="cx-dot cx-dot--ok"></i><span class="cx-chip">Bash</span><code>git status --short</code></div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- How it connects -->
+    <!-- Claude Projects: who works where, and the switch between them -->
+    <section class="cx-section cx-section--paper" id="projects">
+      <div class="cx-shell">
+        <header class="cx-head">
+          <p class="cx-kicker">Made for Claude Projects</p>
+          <h2>You lead one Claude. <em>It leads the rest.</em></h2>
+          <p>claude.ai is an amazing place to work with Claude, and Projects are the best part. The coordinator turns what you say into threads: Claude agents that work side by side in the cloud while you keep talking. What they can't see from there is your computer. clodex opens it to all of them, for as long as you like.</p>
+        </header>
+
+        <TeamDiagram />
+
+        <p class="cx-note">Flip the switch: with clodex off, the agents carry on in the cloud and none of them reaches your computer. No Project? It works the same way in any claude.ai chat. <a href="/docs/guide/claude-projects">clodex in Claude Projects</a></p>
+      </div>
+    </section>
+
+    <!-- Trust: the path, the view, the switch -->
     <section class="cx-section cx-shell" id="how">
       <header class="cx-head">
-        <p class="cx-kicker">How it connects</p>
-        <h2>A relay you own, <em>and nothing listening.</em></h2>
-        <p>clodex reaches out to a small relay in your own Cloudflare account, so your computer never opens a port. Only claude.ai and Gemini sessions you approved with a one-time pairing code get through.</p>
+        <p class="cx-kicker">Occasional access, on your terms</p>
+        <h2>Full access, <em>only while you allow it.</em></h2>
+        <p>An agent that can use your computer should be easy to let in, easy to watch and easy to shut out. clodex stays off until you start it and stops by itself at the time limit you set. While it's off, there is no path to your computer.</p>
       </header>
 
       <ol class="cx-path">
         <li class="cx-node">
           <span class="cx-node__mark cx-node__mark--claude"><ClaudeMark size="22" /></span>
-          <strong>claude.ai or Gemini</strong>
-          <span>A custom connector (claude.ai) or custom app (Gemini), signed in once with a pairing code.</span>
+          <strong>claude.ai</strong>
+          <span>One connector for the coordinator, its agents and your other chats, on the web and on your phone. You let it in once, with a one-time pairing code.</span>
         </li>
         <li class="cx-link" aria-hidden="true"><span>HTTPS</span></li>
         <li class="cx-node">
           <span class="cx-node__mark">⌁</span>
           <strong>Your relay</strong>
-          <span>A Worker on <code>workers.dev</code> in your free Cloudflare account. No domain, card or Zero Trust.</span>
+          <span>A Worker on <code>workers.dev</code> in your own free Cloudflare account. It passes calls on and stores none of them. No domain, card or Zero Trust.</span>
         </li>
         <li class="cx-link" aria-hidden="true"><span>outbound</span></li>
         <li class="cx-node">
           <span class="cx-node__mark cx-node__mark--clodex"><img src="/favicon.svg" alt="" width="26" height="26" /></span>
           <strong>Your computer</strong>
-          <span>clodex runs as you, with your shell, Git and files. The Liveboard stays on <code>127.0.0.1</code>.</span>
+          <span>clodex connects out to the relay, so no port is open to the internet. It runs as you, with your shell, Git and files.</span>
         </li>
       </ol>
-    </section>
 
-    <!-- Setup -->
-    <section class="cx-section cx-section--paper" id="connect">
-      <div class="cx-shell">
-        <header class="cx-head">
-          <p class="cx-kicker">Set up once</p>
-          <h2>Four steps, <em>about five minutes.</em></h2>
-          <p>Setup walks you through a free Cloudflare account and deploys your relay. Everything after that is a click in the menu bar or one command.</p>
-        </header>
-
-        <ol class="cx-steps">
-          <li class="cx-step">
-            <span class="cx-step__n">1</span>
-            <div>
-              <h3>Install</h3>
-              <p>On macOS this also installs the clodex menu bar app. On Windows, install Git for Windows for the Bash tool.</p>
-              <div class="cx-cmd cx-cmd--sm"><span class="cx-cmd__prompt" aria-hidden="true">$</span><code>{installUnix}</code><button class="cx-copy" type="button" data-copy={installUnix} aria-label="Copy install command">Copy</button></div>
-            </div>
-          </li>
-          <li class="cx-step">
-            <span class="cx-step__n">2</span>
-            <div>
-              <h3>Run setup</h3>
-              <p>It opens Cloudflare, has you create a one-permission token (never saved), deploys your relay, then prints your connector URL and a pairing code.</p>
-              <div class="cx-cmd cx-cmd--sm"><span class="cx-cmd__prompt" aria-hidden="true">$</span><code>clodex setup</code><button class="cx-copy" type="button" data-copy="clodex setup" aria-label="Copy clodex setup">Copy</button></div>
-            </div>
-          </li>
-          <li class="cx-step cx-step--wide">
-            <span class="cx-step__n">3</span>
-            <div>
-              <h3>Connect claude.ai or Gemini</h3>
-              <ol class="cx-connect">
-                <li>In claude.ai open <b>Settings › Connectors</b> and choose <b>Add custom connector</b>.</li>
-                <li>
-                  Name it
-                  <span class="cx-inline"><code>clodex</code><button class="cx-copy cx-copy--tiny" type="button" data-copy="clodex" aria-label="Copy connector name">Copy</button></span>
-                  and paste the connector URL setup copied for you. It looks like <code>https://clodex-a1b2c3d4.you.workers.dev/mcp</code>. Leave the advanced fields empty.
-                </li>
-                <li>Click <b>Connect</b> and type the pairing code. It works once, within 10 minutes; <code>clodex pair</code> makes a new one.</li>
-              </ol>
-              <p>In Gemini, open <b>Settings › Connected Apps</b>, choose <b>Add a custom app</b>, paste the same URL and enter a pairing code. <a href="/docs/guide/setup#connecting-gemini">Gemini's limits</a> differ from claude.ai's.</p>
-            </div>
-          </li>
-          <li class="cx-step">
-            <span class="cx-step__n">4</span>
-            <div>
-              <h3>Start, work, stop</h3>
-              <p>Start it in a folder with an optional time limit, turn on the connector in a chat, and stop it when you are done.</p>
-              <div class="cx-cmd cx-cmd--sm"><span class="cx-cmd__prompt" aria-hidden="true">$</span><code>clodex start --ttl 4h</code><button class="cx-copy" type="button" data-copy="clodex start --ttl 4h" aria-label="Copy clodex start">Copy</button></div>
-            </div>
-          </li>
-        </ol>
-        <p class="cx-note">Windows PowerShell: <code>{installWindows}</code> <button class="cx-copy cx-copy--tiny" type="button" data-copy={installWindows} aria-label="Copy Windows install command">Copy</button> · Full walkthrough in the <a href="/docs/guide/quick-start">Quick start</a>.</p>
-      </div>
-    </section>
-
-    <!-- Tools -->
-    <section class="cx-section cx-shell">
-      <header class="cx-head">
-        <p class="cx-kicker">Claude Code's tools</p>
-        <h2>Same names, <em>same results.</em></h2>
-        <p>Tool names, parameters and messages follow Claude Code, so Claude works the way it does in its own harness. The first call of each chat also brings your <code>CLAUDE.md</code> and your skills list, and each project's own.</p>
-      </header>
-      <div class="cx-tools">
-        {tools.map((tool) => (
-          <article class="cx-tool">
-            <div class="cx-tool__top"><span class="cx-chip cx-chip--lg">{tool.name}</span><code>{tool.meta}</code></div>
-            <p>{tool.body}</p>
-          </article>
-        ))}
-      </div>
-      <a class="cx-link-arrow" href="/docs/reference/tools">Read the tool contract <span aria-hidden="true">→</span></a>
-    </section>
-
-    <!-- Liveboard + menu bar -->
-    <section class="cx-section cx-section--paper">
-      <div class="cx-shell cx-split">
+      <div class="cx-split cx-split--follow">
         <div class="cx-feature">
           <p class="cx-kicker">The Liveboard</p>
-          <h2>Watch every call <em>as it happens.</em></h2>
-          <p>Each claude.ai chat gets its own column of commands, live output and highlighted diffs at <code>127.0.0.1</code>, with no sign-in, labelled with the app it came from (Gemini chats share one column). A new chat's first call copies its Liveboard link for you, and everything stays in local history across restarts.</p>
+          <h2>See what every agent <em>does there.</em></h2>
+          <p>The coordinator, each of its agents and each chat get their own column of commands, live output and highlighted diffs, on a page only this computer can open. A new one's first call copies its Liveboard link for you, and everything stays in local history across restarts.</p>
           <ul class="cx-list">
-            <li>Several chats can work at once, each with its own folder</li>
+            <li>Several agents can work at once, each with its own folder</li>
             <li>Claude can name its own column</li>
             <li>Stopping clodex kills every command it started</li>
           </ul>
@@ -241,7 +199,7 @@ const docsLinks = [
 
         <div class="cx-feature">
           <p class="cx-kicker">Menu bar &amp; updates</p>
-          <h2>No terminal <em>for daily use.</em></h2>
+          <h2>On when you need it, <em>off when you don't.</em></h2>
           <div class="cx-menu" aria-label="clodex macOS menu bar menu">
             <div class="cx-menu__row cx-menu__row--status"><i class="cx-dot cx-dot--live"></i> clodex is running · stops in 3h 12m</div>
             <hr />
@@ -251,19 +209,90 @@ const docsLinks = [
             <hr />
             <div class="cx-menu__row cx-menu__row--sub">Configure <span>›</span></div>
           </div>
-          <p>On macOS a small native app starts at login while clodex stays off until you choose <b>Start clodex</b>. clodex updates itself once a day, only while it is stopped or idle, and picks up where it left off.</p>
+          <p>On macOS a small native app starts at login while clodex stays off until you choose <b>Start clodex</b>, with a time limit if you like. clodex updates itself once a day, only while it is stopped or idle, and picks up where it left off.</p>
           <a class="cx-link-arrow" href="/docs/guide/menu-bar">About the menu bar <span aria-hidden="true">→</span></a>
         </div>
       </div>
-    </section>
 
-    <!-- Trust + docs -->
-    <section class="cx-section cx-shell">
       <aside class="cx-trust">
         <p class="cx-kicker">Not a sandbox</p>
-        <p class="cx-trust__text">clodex runs as your logged-in user and can do what you can do. Start it when you want it, give it a time limit, and stop it when you are done.</p>
+        <p class="cx-trust__text">While clodex is on, Claude can do what you can do on this computer, and so can every agent it leads. That is what makes it useful, and why the switch is yours. Start it when you want it, give it a time limit, and stop it when you are done.</p>
         <a class="cx-link-arrow" href="/docs/reference/security">Read the security model <span aria-hidden="true">→</span></a>
       </aside>
+    </section>
+
+    <!-- Tools -->
+    <section class="cx-section cx-section--paper">
+      <div class="cx-shell">
+        <header class="cx-head">
+          <p class="cx-kicker">Claude Code's tools</p>
+          <h2>Same names, <em>same results.</em></h2>
+          <p>Tool names, parameters and messages follow Claude Code, so every agent works on your files the way Claude does in its own harness. The first call of each chat also brings your <code>CLAUDE.md</code> and your skills list, and each repository's own.</p>
+        </header>
+        <div class="cx-tools">
+          {tools.map((tool) => (
+            <article class="cx-tool">
+              <div class="cx-tool__top"><span class="cx-chip cx-chip--lg">{tool.name}</span><code>{tool.meta}</code></div>
+              <p>{tool.body}</p>
+            </article>
+          ))}
+        </div>
+        <a class="cx-link-arrow" href="/docs/reference/tools">Read the tool contract <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+
+    <!-- Setup + docs -->
+    <section class="cx-section cx-shell" id="connect">
+      <header class="cx-head">
+        <p class="cx-kicker">Set up once</p>
+        <h2>Four steps, <em>about five minutes.</em></h2>
+        <p>Setup walks you through a free Cloudflare account and deploys your relay. Everything after that is a click in the menu bar or one command.</p>
+      </header>
+
+      <ol class="cx-steps">
+        <li class="cx-step">
+          <span class="cx-step__n">1</span>
+          <div>
+            <h3>Install</h3>
+            <p>On macOS this also installs the clodex menu bar app. On Windows, install Git for Windows for the Bash tool.</p>
+            <div class="cx-cmd cx-cmd--sm"><span class="cx-cmd__prompt" aria-hidden="true">$</span><code>{installUnix}</code><button class="cx-copy" type="button" data-copy={installUnix} aria-label="Copy install command">Copy</button></div>
+          </div>
+        </li>
+        <li class="cx-step">
+          <span class="cx-step__n">2</span>
+          <div>
+            <h3>Run setup</h3>
+            <p>It opens Cloudflare, has you create a one-permission token (never saved), deploys your relay, then prints your connector URL and a pairing code.</p>
+            <div class="cx-cmd cx-cmd--sm"><span class="cx-cmd__prompt" aria-hidden="true">$</span><code>clodex setup</code><button class="cx-copy" type="button" data-copy="clodex setup" aria-label="Copy clodex setup">Copy</button></div>
+          </div>
+        </li>
+        <li class="cx-step cx-step--wide">
+          <span class="cx-step__n">3</span>
+          <div>
+            <h3>Connect claude.ai</h3>
+            <ol class="cx-connect">
+              <li>In claude.ai open <b>Customize › Connectors</b>, click <b>Add</b>, then <b>Add custom connector</b>.</li>
+              <li>
+                Name it{" "}
+                <span class="cx-inline"><code>clodex</code><button class="cx-copy cx-copy--tiny" type="button" data-copy="clodex" aria-label="Copy connector name">Copy</button></span>{" "}
+                and paste the connector URL setup copied for you. It looks like <code>https://clodex-a1b2c3d4.you.workers.dev/mcp</code>. Keep the sign-in settings Claude picks.
+              </li>
+              <li>Click <b>Connect</b> and type the pairing code. It works once, within 10 minutes; <code>clodex pair</code> makes a new one.</li>
+            </ol>
+            <p><b>In a Claude Project</b> there is nothing more to add: its agents get the connectors on your Claude account. In other chats, turn clodex on under <b>+ › Connectors</b>.</p>
+            <p><b>Gemini (experimental):</b> the same URL works as a custom app in the Gemini web app, with tighter limits: about a minute per call, no images, one agent and folder for all chats, and only personal Google accounts in the US. <a href="/docs/guide/setup#connecting-gemini">Connect Gemini</a></p>
+          </div>
+        </li>
+        <li class="cx-step">
+          <span class="cx-step__n">4</span>
+          <div>
+            <h3>Start it, then ask</h3>
+            <p>Start clodex in a folder, with a time limit if you like, and tell Claude to look on your computer. While it runs, Claude can do what your user account can do, so stop it when you are done.</p>
+            <div class="cx-cmd cx-cmd--sm"><span class="cx-cmd__prompt" aria-hidden="true">$</span><code>clodex start --ttl 4h</code><button class="cx-copy" type="button" data-copy="clodex start --ttl 4h" aria-label="Copy clodex start">Copy</button></div>
+          </div>
+        </li>
+      </ol>
+      <p class="cx-note">Windows PowerShell: <code>{installWindows}</code> <button class="cx-copy cx-copy--tiny" type="button" data-copy={installWindows} aria-label="Copy Windows install command">Copy</button> · Full walkthrough in the <a href="/docs/guide/quick-start">Quick start</a>.</p>
 
       <div class="cx-docs">
         <header class="cx-head cx-head--row">
@@ -285,8 +314,8 @@ const docsLinks = [
     <section class="cx-final">
       <div class="cx-shell cx-final__inner">
         <span class="cx-final__spark"><ClaudeMark size="44" /></span>
-        <h2>Your computer, <em>one chat away.</em></h2>
-        <p>Your real shell. Claude Code's own tools. Every action visible.</p>
+        <h2>Next time, just say <em>“look on my computer.”</em></h2>
+        <p>Your real files and shell. Every call visible. Off when you're done.</p>
         <div class="cx-actions">
           <a class="cx-btn cx-btn--accent" href="/docs/guide/quick-start">Get started</a>
           <a class="cx-btn" href="/docs">Read the docs</a>

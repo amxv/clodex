@@ -1,7 +1,7 @@
 ---
 title: "Daily use"
 description: "Start and stop clodex, set a time limit, check status, and read history."
-order: 3
+order: 4
 category: Guide
 summary: "The everyday commands, how time limits work, and where history lives."
 ---
@@ -24,15 +24,15 @@ clodex stop             # turn access off and stop everything clodex started
 
 `clodex stop` closes the link to the relay and kills every command clodex started, including background tasks, then returns once the process has exited. It is safe to run when clodex is already stopped.
 
-claude.ai and Gemini stay connected while clodex is stopped: the connector still looks healthy and lists its tools, and a tool call answers that clodex is off. The next call after `clodex start` works without reconnecting.
+claude.ai stays connected while clodex is stopped (so does Gemini): the connector still looks healthy and lists its tools, and a tool call answers that clodex is off. The next call after `clodex start` works without reconnecting.
 
 ## In claude.ai
 
-Turn the clodex connector on for a chat (**+ > Connectors**) and ask Claude to work on your machine. Each chat is its own **Agent** with its own working directory and read-before-edit state, and several chats can work at once. Turning off claude.ai's own code execution in those chats keeps Claude from mixing up its sandbox and your computer. Leave it on if you want Claude to make files there and save them to your computer: ask it to, and it uses [`ReceiveFile`](/docs/reference/tools#files-from-claudes-sandbox).
+Turn the clodex connector on for a chat (**+ > Connectors**) and ask Claude to work on your machine. In a Claude Project, the coordinator's agents get the connector by themselves: see [Claude Projects](/docs/guide/claude-projects). Each chat is its own **Agent** with its own working directory and read-before-edit state, and several chats can work at once. Turning off claude.ai's own code execution in those chats keeps Claude from mixing up its sandbox and your computer. Leave it on if you want Claude to make files there and save them to your computer: ask it to, and it uses [`ReceiveFile`](/docs/reference/tools#files-from-claudes-sandbox).
 
 ## In Gemini
 
-Mention the clodex app with `@` and ask Gemini to work on your machine. Gemini asks you to confirm `Bash`, `Edit` and `TaskStop` calls, which change your computer, unless you chose to always allow the app; `Read` does not need confirming. Gemini ends a tool call after about a minute, so Bash moves anything slower to the background after 50 seconds. All Gemini chats share one Agent (`gemo`) and one working directory, because Gemini does not say which chat a call comes from. See [Tools > Gemini](/docs/reference/tools#gemini).
+Gemini support is **experimental**. Mention the clodex app with `@` and ask Gemini to work on your machine. Gemini asks you to confirm `Bash`, `Edit` and `TaskStop` calls, which change your computer, unless you chose to always allow the app; `Read` does not need confirming. Gemini ends a tool call after about a minute, so Bash moves anything slower to the background after 50 seconds. All Gemini chats share one Agent (`gemo`) and one working directory, because Gemini does not say which chat a call comes from. See [Tools > Gemini](/docs/reference/tools#gemini).
 
 ## History
 

@@ -12,7 +12,7 @@ const grouped = docCategories.map((category) => ({
 
 <BaseLayout
   title={`${siteConfig.name} Docs`}
-  description="clodex guides: install, Cloudflare setup, daily use, the Liveboard and menu bar, plus the tool, security and command reference."
+  description="clodex guides: install, Cloudflare setup, Claude Projects, daily use, the Liveboard and menu bar, plus the tool, security and command reference."
   siteConfig={siteConfig}
   primaryNav={primaryNav}
 >
@@ -20,12 +20,13 @@ const grouped = docCategories.map((category) => ({
     <div class="docs-index-hero__head">
       <div>
         <p class="section-label">Documentation</p>
-        <h1>Put claude.ai and Gemini on your own computer.</h1>
+        <h1>Let Claude look on your computer.</h1>
       </div>
     </div>
     <p>
-      Start with the Quick start to install clodex, connect it to claude.ai or Gemini through Cloudflare, and run your
-      first chat. Guides cover daily use, the Liveboard and the menu bar; Reference covers the exact tool
+      clodex is the missing filesystem connector for claude.ai and Claude Projects. Start with the Quick start to
+      install it and connect it to claude.ai, then read Claude Projects to put a coordinator and its agents to work with
+      it. Gemini support is experimental. Guides cover daily use, the Liveboard and the menu bar; Reference covers the exact tool
       contract, the security model and every command.
     </p>
   </section>

@@ -4,7 +4,7 @@ version = "0.5.2"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
-description = "Give claude.ai Claude Code style tools (Bash, Read, Edit) on your own computer"
+description = "The missing filesystem connector for claude.ai and Claude Projects: Claude Code's Bash, Read and Edit tools on your own computer"
 repository = "https://github.com/amxv/clodex"
 
 [[bin]]
