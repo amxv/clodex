@@ -9,16 +9,16 @@
 //! conversation key, so all Gemini chats share one `gemo` conversation.
 
 pub mod bash;
-pub mod files;
+pub mod file_calls;
 pub mod receive;
 pub mod service;
 pub mod tasks;
-pub mod text;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use agent_tools::{ReadLog, ReadStamp};
 use sha2::{Digest, Sha256};
 
 use crate::activity::{Activity, ActivitySnapshot};
@@ -35,19 +35,10 @@ pub const SHARED_CONVERSATION: &str = "anon";
 /// Also contains `o`, so it cannot collide with a hash-derived id.
 pub const GEMINI_CONVERSATION: &str = "gemo";
 
-/// Hash of the full file content as last seen by Read or Edit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadStamp {
-    pub hash: [u8; 32],
-    /// The read showed only part of the file (a `PARTIAL view`); it does not
-    /// satisfy read-before-edit.
-    pub partial: bool,
-}
-
 #[derive(Debug)]
 struct Conversation {
     cwd: PathBuf,
-    reads: HashMap<PathBuf, ReadStamp>,
+    reads: ReadLog,
     notices: Vec<String>,
 }
 
@@ -103,7 +94,7 @@ impl Engine {
         let mut map = self.conversations.lock().unwrap_or_else(|p| p.into_inner());
         let conv = map.entry(key.to_owned()).or_insert_with(|| Conversation {
             cwd: self.start_dir.clone(),
-            reads: HashMap::new(),
+            reads: ReadLog::default(),
             notices: Vec::new(),
         });
         f(conv)
@@ -123,13 +114,11 @@ impl Engine {
     }
 
     pub fn read_stamp(&self, conversation: &str, path: &Path) -> Option<ReadStamp> {
-        self.with_conversation(conversation, |c| c.reads.get(path).cloned())
+        self.with_conversation(conversation, |c| c.reads.seen(path))
     }
 
-    pub fn record_read(&self, conversation: &str, path: &Path, stamp: ReadStamp) {
-        self.with_conversation(conversation, |c| {
-            c.reads.insert(path.to_path_buf(), stamp);
-        });
+    pub fn record_read(&self, conversation: &str, path: &Path, stamp: Option<ReadStamp>) {
+        self.with_conversation(conversation, |c| c.reads.record(path, stamp));
     }
 
     pub fn push_notice(&self, conversation: &str, notice: String) {
@@ -195,10 +184,6 @@ pub fn label_for(session: &str) -> String {
         .take(4)
         .map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char)
         .collect()
-}
-
-pub fn hash_bytes(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
 }
 
 #[cfg(test)]

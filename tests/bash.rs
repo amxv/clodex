@@ -6,8 +6,9 @@ mod common;
 
 use std::time::{Duration, Instant};
 
+use agent_tools::ToolOutput;
 use clodex::events::Status;
-use clodex::tools::bash::{BashRequest, ToolOutput, run_bash, task_stop};
+use clodex::tools::bash::{BashRequest, run_bash, task_stop};
 use common::*;
 
 fn req(command: &str) -> BashRequest {

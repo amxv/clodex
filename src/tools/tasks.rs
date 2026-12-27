@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agent_tools::CommandEnd;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
@@ -20,13 +21,6 @@ use crate::recorder::InvocationHandle;
 pub const MAX_OUTPUT_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct JobEnd {
-    /// Exit code; 128 + signal when killed by a signal on Unix.
-    pub exit_code: Option<i32>,
-    pub killed: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     /// A Bash call is waiting for this command and will report its result.
     Foreground,
@@ -35,7 +29,7 @@ pub enum Phase {
     /// The call waiting for it was cancelled or abandoned (claude.ai closed
     /// the request, or the relay link dropped), so clodex is stopping it.
     Cancelled,
-    Finished(JobEnd),
+    Finished(CommandEnd),
 }
 
 pub struct Job {
@@ -48,7 +42,7 @@ pub struct Job {
     pub tree: ProcessTree,
     pub handle: InvocationHandle,
     phase: Mutex<Phase>,
-    end_tx: watch::Sender<Option<JobEnd>>,
+    end_tx: watch::Sender<Option<CommandEnd>>,
     killed: std::sync::atomic::AtomicBool,
 }
 
@@ -59,7 +53,7 @@ impl Job {
 
     /// Move a foreground job to the background. Returns the end state instead
     /// if it already finished (the caller then reports it normally).
-    pub fn move_to_background(&self) -> Result<(), JobEnd> {
+    pub fn move_to_background(&self) -> Result<(), CommandEnd> {
         let mut phase = self.phase.lock().unwrap_or_else(|p| p.into_inner());
         match *phase {
             Phase::Foreground => {
@@ -67,7 +61,7 @@ impl Job {
                 Ok(())
             }
             Phase::Background => Ok(()),
-            Phase::Cancelled => Err(JobEnd {
+            Phase::Cancelled => Err(CommandEnd {
                 exit_code: None,
                 killed: true,
             }),
@@ -101,14 +95,14 @@ impl Job {
         }
     }
 
-    pub async fn wait(&self) -> JobEnd {
+    pub async fn wait(&self) -> CommandEnd {
         let mut rx = self.end_tx.subscribe();
         loop {
             if let Some(end) = *rx.borrow_and_update() {
                 return end;
             }
             if rx.changed().await.is_err() {
-                return JobEnd {
+                return CommandEnd {
                     exit_code: None,
                     killed: true,
                 };
@@ -244,7 +238,7 @@ pub struct SpawnSpec {
 }
 
 /// What to do when a background task ends.
-pub type OnBackgroundEnd = Box<dyn FnOnce(&Job, JobEnd) + Send>;
+pub type OnBackgroundEnd = Box<dyn FnOnce(&Job, CommandEnd) + Send>;
 
 pub async fn spawn_job(
     registry: &TaskRegistry,
@@ -327,7 +321,7 @@ pub async fn spawn_job(
         let _ = tokio::time::timeout(Duration::from_millis(500), eof_rx.wait_for(|eof| *eof)).await;
         let exit_code = status.ok().and_then(exit_code_of);
         let killed = waiter_job.killed.load(std::sync::atomic::Ordering::SeqCst);
-        let end = JobEnd { exit_code, killed };
+        let end = CommandEnd { exit_code, killed };
         let before = {
             let mut phase = waiter_job.phase.lock().unwrap_or_else(|p| p.into_inner());
             std::mem::replace(&mut *phase, Phase::Finished(end))
@@ -372,7 +366,7 @@ pub async fn spawn_job(
 /// The recorded result of a command whose call was cancelled.
 pub const CANCELLED: &str = "Cancelled: the chat app stopped waiting for this call (the user stopped it, or the connection closed), so clodex stopped the command and everything it started.";
 
-pub fn describe_end(end: JobEnd) -> String {
+pub fn describe_end(end: CommandEnd) -> String {
     if end.killed {
         "stopped".to_owned()
     } else {
@@ -383,7 +377,7 @@ pub fn describe_end(end: JobEnd) -> String {
     }
 }
 
-async fn append_footer(job: &Job, end: JobEnd) {
+async fn append_footer(job: &Job, end: CommandEnd) {
     if let Ok(mut file) = tokio::fs::OpenOptions::new()
         .append(true)
         .open(&job.output_path)

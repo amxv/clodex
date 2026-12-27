@@ -26,7 +26,7 @@ fi
 [commands]
 liveboard = "cd liveboard && bun install --frozen-lockfile && bun run check"
 relay = "cd relay && bun install --frozen-lockfile && bun run test"
-check = "cd relay && bun install --frozen-lockfile && bun run test && cd ../liveboard && bun install --frozen-lockfile && bun run check && cd .. && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
+check = "cd relay && bun install --frozen-lockfile && bun run test && cd ../liveboard && bun install --frozen-lockfile && bun run check && cd .. && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
 # Rust is never built on the developer's Mac: `boatparty run mac dist/clodex` cross-compiles the Apple
 # silicon CLI here, with the script that release-macos.yml uses for releases.
 mac = "apps/menubar/build-cli.sh"

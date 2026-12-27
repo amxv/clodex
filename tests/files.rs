@@ -2,11 +2,9 @@
 
 mod common;
 
+use agent_tools::{MODIFIED_SINCE_READ, NOT_READ, ReadOutput, ToolOutput};
 use clodex::events::Status;
-use clodex::tools::bash::ToolOutput;
-use clodex::tools::files::{
-    EditRequest, MODIFIED_SINCE_READ, NOT_READ, ReadOutput, ReadRequest, edit, read,
-};
+use clodex::tools::file_calls::{EditRequest, ReadRequest, edit, read};
 use common::*;
 
 const C: &str = "conv";

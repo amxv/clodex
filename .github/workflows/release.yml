@@ -104,7 +104,7 @@ jobs:
         working-directory: liveboard
         run: bun install --frozen-lockfile && bun run build
       - name: Test
-        run: cargo test --locked --no-fail-fast --target "${{ matrix.target }}"
+        run: cargo test --workspace --locked --no-fail-fast --target "${{ matrix.target }}"
 
   assemble:
     name: Checksums

@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use agent_tools::ToolOutput;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 
 use super::Engine;
-use super::bash::ToolOutput;
 use crate::events::Status;
 use crate::paths::Paths;
 use crate::recorder::{InvocationHandle, new_secret};

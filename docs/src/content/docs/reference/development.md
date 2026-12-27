@@ -5,12 +5,12 @@ order: 4
 category: Reference
 ---
 
-The repository holds the Rust runtime (`src/`), the relay Worker (`relay/`, plain JavaScript modules that `clodex setup` uploads as they are; `build.rs` is not involved, `src/relay/mod.rs` embeds them with `include_str!`), the SolidJS Liveboard (`liveboard/`, ported from Zodex and embedded into the binary by `build.rs`), the Swift menu bar app (`apps/menubar/`) and this site (`docs/`).
+The repository holds the Rust runtime (`src/`), a library with the file tools (`crates/agent-tools/`), the relay Worker (`relay/`, plain JavaScript modules that `clodex setup` uploads as they are; `build.rs` is not involved, `src/relay/mod.rs` embeds them with `include_str!`), the SolidJS Liveboard (`liveboard/`, ported from Zodex and embedded into the binary by `build.rs`), the Swift menu bar app (`apps/menubar/`) and this site (`docs/`).
 
-The maintainer builds and checks on a [boatparty](https://boat.dev) Linux sandbox and in GitHub Actions, with the commands below. Without boatparty, run the same steps directly: `cd liveboard && bun install && bun run check`, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` from the repository root.
+The maintainer builds and checks on a [boatparty](https://boat.dev) Linux sandbox and in GitHub Actions, with the commands below. Without boatparty, run the same steps directly: `cd liveboard && bun install && bun run check`, then `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` from the repository root. Without `--all` and `--workspace`, Cargo skips the library.
 
 ```bash
-boatparty run check       # relay tests, Liveboard checks, cargo fmt --check, clippy -D warnings, cargo test
+boatparty run check       # relay tests, Liveboard checks, then cargo fmt, clippy -D warnings and cargo test for clodex and the library
 boatparty run mac dist/clodex   # the Apple silicon CLI, cross-compiled with cargo-zigbuild
 cd liveboard && bun run test:browser   # Liveboard browser tests (Playwright)
 apps/menubar/build.sh "$PWD/target/menubar/Clodex.app" CLI   # Clodex.app around a Mac clodex binary, on a Mac
@@ -19,6 +19,8 @@ apps/menubar/build.sh "$PWD/target/menubar/Clodex.app" CLI   # Clodex.app around
 The menu bar app is built in Swift 6 mode with Swift 6.4.4 (Xcode 27.3), on a Mac and in GitHub Actions.
 
 The Liveboard must be built (`cd liveboard && bun run build`) before Cargo; the commands above do it for you.
+
+`crates/agent-tools` holds Read, Edit and Write and turns a command's output into a tool result. Other programs can use it too, so it knows nothing of clodex: callers pass in a resolved path and what the conversation has read, and keep the state themselves. clodex adds the working directory, history and chat app limits in `src/tools/file_calls.rs` and `src/tools/bash.rs`. It doesn't offer Write. The crate needs neither the Liveboard nor `build.rs`, so `cargo test -p agent-tools` works without building the Liveboard.
 
 CI (`.github/workflows/ci.yml`) runs clippy and the test suite natively on Linux, macOS and Windows (the MinGW toolchain the release ships), plus the relay tests, the Liveboard checks, the docs site and the menu bar app build.
 

@@ -3,8 +3,10 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use regex::Regex;
+use similar::TextDiff;
 
 /// Bash output returned inline (Claude Code's default `BASH_MAX_OUTPUT_LENGTH`).
 pub const MAX_BASH_INLINE_CHARS: usize = 30_000;
@@ -131,9 +133,22 @@ pub fn number_lines<'a>(lines: impl Iterator<Item = &'a str>, first_line: usize)
     out
 }
 
-/// Unified diff for the Liveboard and history (bounded).
+/// Unified diff of a change (bounded).
 pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
-    let diff = similar::TextDiff::from_lines(old, new);
+    format_diff(path, &TextDiff::from_lines(old, new))
+}
+
+/// Like [`unified_diff`], but settles for a coarser diff when looking for the
+/// smallest one takes longer than `limit`. Two long texts with nothing in
+/// common take time that grows with the square of their length.
+pub fn unified_diff_within(limit: Duration, path: &str, old: &str, new: &str) -> String {
+    format_diff(
+        path,
+        &TextDiff::configure().timeout(limit).diff_lines(old, new),
+    )
+}
+
+fn format_diff<'a>(path: &str, diff: &'a TextDiff<'a, 'a, 'a, str>) -> String {
     let text = diff
         .unified_diff()
         .context_radius(3)
@@ -190,6 +205,20 @@ mod tests {
     fn diff_has_headers_and_changes() {
         let d = unified_diff("/x.txt", "a\nb\n", "a\nc\n");
         assert!(d.contains("--- /x.txt") && d.contains("-b") && d.contains("+c"));
+    }
+
+    #[test]
+    fn a_diff_out_of_time_still_has_every_line() {
+        let old: String = (0..500).map(|i| format!("old {i}\n")).collect();
+        let new: String = (0..500).map(|i| format!("new {i}\n")).collect();
+        let d = unified_diff_within(Duration::ZERO, "/x.txt", &old, &new);
+        assert_eq!(d.lines().filter(|l| l.starts_with("-old ")).count(), 500);
+        assert_eq!(d.lines().filter(|l| l.starts_with("+new ")).count(), 500);
+        let limit = Duration::from_secs(60);
+        assert_eq!(
+            unified_diff_within(limit, "/x.txt", "a\nb\n", "a\nc\n"),
+            unified_diff("/x.txt", "a\nb\n", "a\nc\n")
+        );
     }
 
     #[test]
