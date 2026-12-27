@@ -5,6 +5,13 @@ order: 5
 category: Reference
 ---
 
+## 0.5.3
+
+- Large edits are much faster: replacing text across a 50,000-line file took about 10 seconds and now takes about half a second. When an edit changes roughly ten thousand scattered lines or more, its diff in the Liveboard and history is less precise. The edit itself is the same.
+- `clodex --help`, setup, pairing and the menu bar's pairing window now introduce clodex as the missing filesystem connector for claude.ai and Claude Projects, point to claude.ai's **Customize > Connectors**, and call Gemini support experimental.
+- The file tools moved into a library of their own in clodex's repository. They behave as before.
+- There is no need to run `clodex setup` again.
+
 ## 0.5.2
 
 - Nothing looks or works differently. The Mac menu bar app is now built with a newer compiler (Swift 6.4.4), with stricter checks that background work can only change the menu safely.
