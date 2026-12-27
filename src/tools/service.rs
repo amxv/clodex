@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use agent_tools::text::cap_result;
+use agent_tools::{ReadOutput, ToolOutput};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -17,10 +19,9 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use super::Engine;
-use super::bash::{BashRequest, ToolOutput, run_bash, task_stop};
-use super::files::{EditRequest, ReadOutput, ReadRequest, edit, read};
+use super::bash::{BashRequest, run_bash, task_stop};
+use super::file_calls::{EditRequest, ReadRequest, edit, read};
 use super::receive::{ReceiveRequest, receive_file};
-use super::text::cap_result;
 use crate::client::{CLIENT_HEADER, ChatApp};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

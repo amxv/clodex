@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn diff_rows_number_lines() {
-        let diff = crate::tools::text::unified_diff("/f", "a\nb\nc\n", "a\nB\nc\nd\n");
+        let diff = agent_tools::text::unified_diff("/f", "a\nb\nc\n", "a\nB\nc\nd\n");
         let rows = diff_rows(&diff);
         assert_eq!(
             rows[0],
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(r["evidence"]["capture_state"], "pending");
 
         let mut edit = inv("Edit", Status::Ok);
-        edit.diff = Some(crate::tools::text::unified_diff("/w/f.txt", "a\n", "b\n"));
+        edit.diff = Some(agent_tools::text::unified_diff("/w/f.txt", "a\n", "b\n"));
         let summary = record(&edit, Diffs::Summary);
         assert_eq!(summary["kind"], "file_changes");
         assert_eq!(summary["changes"][0]["added"], 1);

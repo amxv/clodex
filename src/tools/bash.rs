@@ -4,14 +4,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_tools::{CommandEnd, ToolOutput, clamp_timeout, collect_output, compose_result};
 use serde_json::json;
 
 use super::Engine;
-use super::tasks::{Job, JobEnd, Phase, SpawnSpec, describe_end, spawn_job};
-use super::text::{
-    BASH_PREVIEW_CHARS, MAX_BASH_INLINE_CHARS, char_count, exit_one_is_benign, head_tail,
-    read_head_tail, strip_ansi, take_chars,
-};
+use super::tasks::{Job, Phase, SpawnSpec, describe_end, spawn_job};
 use crate::client::ChatApp;
 use crate::events::Status;
 use crate::recorder::new_id;
@@ -36,27 +33,6 @@ pub const GEMINI_LONGEST_PASSED_MS: u64 = 55_000;
 /// move to the background with their task ID before Gemini gives up.
 pub const GEMINI_MAX_TIMEOUT_MS: u64 = 50_000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolOutput {
-    pub text: String,
-    pub is_error: bool,
-}
-
-impl ToolOutput {
-    pub fn ok(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            is_error: false,
-        }
-    }
-    pub fn error(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            is_error: true,
-        }
-    }
-}
-
 pub struct BashRequest {
     /// The chat app the call came from; it sets the timeout limits.
     pub app: ChatApp,
@@ -72,14 +48,6 @@ pub fn timeout_limits(app: ChatApp) -> (u64, u64) {
         ChatApp::Claude => (DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS),
         ChatApp::Gemini => (GEMINI_MAX_TIMEOUT_MS, GEMINI_MAX_TIMEOUT_MS),
     }
-}
-
-pub fn clamp_timeout(timeout_ms: Option<f64>, app: ChatApp) -> Duration {
-    let (default, max) = timeout_limits(app);
-    let ms = timeout_ms
-        .filter(|t| t.is_finite() && *t > 0.0)
-        .map_or(default, |t| t as u64);
-    Duration::from_millis(ms.clamp(1, max))
 }
 
 /// If the caller's future is dropped before the command ends, nobody can
@@ -147,7 +115,7 @@ pub async fn run_bash(engine: &Arc<Engine>, conversation: &str, req: BashRequest
         &shell,
         spec,
         handle.clone(),
-        Box::new(move |job: &Job, end: JobEnd| {
+        Box::new(move |job: &Job, end: CommandEnd| {
             notify_engine.push_notice(
                 &job.conversation,
                 format!(
@@ -180,7 +148,8 @@ pub async fn run_bash(engine: &Arc<Engine>, conversation: &str, req: BashRequest
         return ToolOutput::ok(text);
     }
 
-    let timeout = clamp_timeout(req.timeout_ms, req.app);
+    let (default_ms, max_ms) = timeout_limits(req.app);
+    let timeout = clamp_timeout(req.timeout_ms, default_ms, max_ms);
     let mut guard = ForegroundGuard(Some(job.clone()));
     let end = match tokio::time::timeout(timeout, job.wait()).await {
         Ok(end) => end,
@@ -280,60 +249,6 @@ fn read_cwd_file(path: &Path) -> Option<std::path::PathBuf> {
     (dir.is_absolute() && dir.is_dir()).then_some(dir)
 }
 
-/// Read a finished command's output (bounded) and strip terminal colours.
-fn collect_output(path: &Path) -> (String, bool) {
-    match read_head_tail(path, 4 * 1024 * 1024, 256 * 1024) {
-        Ok((text, _, cut)) => (strip_ansi(&text).trim_end().to_owned(), cut),
-        Err(_) => (String::new(), false),
-    }
-}
-
-/// Build the model-facing result. Returns (output, keep_output_file).
-pub fn compose_result(
-    command: &str,
-    output: &str,
-    cut: bool,
-    end: JobEnd,
-    output_path: &Path,
-) -> (ToolOutput, bool) {
-    let code = end.exit_code.unwrap_or(-1);
-    let failed = end.killed || (code != 0 && !(code == 1 && exit_one_is_benign(command)));
-    let chars = char_count(output);
-    if !failed {
-        if chars == 0 {
-            return (ToolOutput::ok("Tool ran without output or errors"), false);
-        }
-        if chars <= MAX_BASH_INLINE_CHARS && !cut {
-            return (ToolOutput::ok(output), false);
-        }
-        let text = format!(
-            "Output too large ({chars} characters). Full output saved to: {}\n\nPreview (first 2KB):\n{}\n...",
-            output_path.display(),
-            take_chars(output, BASH_PREVIEW_CHARS)
-        );
-        return (ToolOutput::ok(text), true);
-    }
-    let too_long = chars > MAX_BASH_INLINE_CHARS || cut;
-    let mut body = head_tail(output, MAX_BASH_INLINE_CHARS);
-    if too_long {
-        body.push_str(&format!(
-            "\n\nFull output saved to: {}",
-            output_path.display()
-        ));
-    }
-    let header = if end.killed {
-        "Command was stopped".to_owned()
-    } else {
-        format!("Exit code {code}")
-    };
-    let text = if body.is_empty() {
-        header
-    } else {
-        format!("{header}\n{body}")
-    };
-    (ToolOutput::error(text), too_long)
-}
-
 fn starts_with_sleep(command: &str) -> bool {
     let first = command.split_whitespace().next().unwrap_or("");
     first == "sleep"
@@ -411,23 +326,21 @@ pub async fn task_stop(engine: &Arc<Engine>, conversation: &str, task_id: &str) 
 mod tests {
     use super::*;
 
-    fn end(code: i32) -> JobEnd {
-        JobEnd {
-            exit_code: Some(code),
-            killed: false,
-        }
+    fn clamp(timeout_ms: Option<f64>, app: ChatApp) -> Duration {
+        let (default_ms, max_ms) = timeout_limits(app);
+        clamp_timeout(timeout_ms, default_ms, max_ms)
     }
 
     #[test]
     fn timeout_is_capped_under_claude_ai_limit() {
         let claude = ChatApp::Claude;
-        assert_eq!(clamp_timeout(None, claude).as_millis(), 120_000);
+        assert_eq!(clamp(None, claude).as_millis(), 120_000);
         assert_eq!(
-            clamp_timeout(Some(1e9), claude).as_millis(),
+            clamp(Some(1e9), claude).as_millis(),
             u128::from(MAX_TIMEOUT_MS)
         );
-        assert_eq!(clamp_timeout(Some(5000.0), claude).as_millis(), 5000);
-        assert_eq!(clamp_timeout(Some(-3.0), claude).as_millis(), 120_000);
+        assert_eq!(clamp(Some(5000.0), claude).as_millis(), 5000);
+        assert_eq!(clamp(Some(-3.0), claude).as_millis(), 120_000);
         assert_eq!(MAX_TIMEOUT_MS, 200_000);
         // Room for the stop or move to the background, the relay round trip and claude.ai's overhead.
         const { assert!(CLAUDE_AI_CALL_LIMIT_MS - MAX_TIMEOUT_MS >= 25_000) };
@@ -436,29 +349,11 @@ mod tests {
     #[test]
     fn timeout_is_capped_under_geminis_limit() {
         let gemini = ChatApp::Gemini;
-        assert_eq!(clamp_timeout(None, gemini).as_millis(), 50_000);
-        assert_eq!(clamp_timeout(Some(200_000.0), gemini).as_millis(), 50_000);
-        assert_eq!(clamp_timeout(Some(5000.0), gemini).as_millis(), 5000);
+        assert_eq!(clamp(None, gemini).as_millis(), 50_000);
+        assert_eq!(clamp(Some(200_000.0), gemini).as_millis(), 50_000);
+        assert_eq!(clamp(Some(5000.0), gemini).as_millis(), 5000);
         // Under the longest call seen to pass, with room for the reply to get back.
         const { assert!(GEMINI_LONGEST_PASSED_MS - GEMINI_MAX_TIMEOUT_MS >= 5_000) };
-    }
-
-    #[test]
-    fn results_follow_claude_code_shapes() {
-        let p = Path::new("/tmp/x.output");
-        let (ok, keep) = compose_result("echo hi", "hi", false, end(0), p);
-        assert_eq!(ok, ToolOutput::ok("hi"));
-        assert!(!keep);
-        let (empty, _) = compose_result("true", "", false, end(0), p);
-        assert_eq!(empty.text, "Tool ran without output or errors");
-        let (fail, _) = compose_result("false", "boom", false, end(2), p);
-        assert_eq!(fail, ToolOutput::error("Exit code 2\nboom"));
-        let (grep, _) = compose_result("grep x f", "", false, end(1), p);
-        assert!(!grep.is_error);
-        let big = "x".repeat(MAX_BASH_INLINE_CHARS + 10);
-        let (large, keep) = compose_result("cat big", &big, false, end(0), p);
-        assert!(keep && large.text.starts_with("Output too large"));
-        assert!(large.text.contains("/tmp/x.output"));
     }
 
     #[test]

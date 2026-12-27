@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_tools::text::strip_ansi;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -24,7 +25,6 @@ use crate::prefs::{PreferencesPatch, validate_agent_id};
 use crate::presentation::{
     Diffs, LIVE_EVENT_VERSION, OBSERVER_API_VERSION, PRESENTATION_VERSION, capture_state, record,
 };
-use crate::tools::text::strip_ansi;
 
 type ApiResult = Result<Response, Response>;
 

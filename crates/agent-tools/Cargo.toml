@@ -1,0 +1,20 @@
+[package]
+name = "agent-tools"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Read, Edit and Write with Claude Code's formats and rules, and the shaping of command output, for programs that offer these tools to an agent"
+repository = "https://github.com/amxv/clodex"
+
+# Everything is written out here rather than inherited from the workspace, and
+# there is no build script, so other programs can depend on this crate by git
+# revision without anything else from this repository.
+[dependencies]
+base64 = "0.22"
+regex = "1.11"
+sha2 = "0.10"
+similar = "2.7"
+
+[dev-dependencies]
+tempfile = "3.14"

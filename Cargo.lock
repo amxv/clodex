@@ -3,6 +3,17 @@
 version = 4
 
 [[package]]
+name = "agent-tools"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "regex",
+ "sha2 0.10.9",
+ "similar",
+ "tempfile",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -279,6 +290,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 name = "clodex"
 version = "0.5.2"
 dependencies = [
+ "agent-tools",
  "anyhow",
  "axum",
  "base64 0.22.1",
@@ -299,7 +311,6 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.10.9",
- "similar",
  "tempfile",
  "tokio",
  "tokio-stream",
